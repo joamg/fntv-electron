@@ -117,6 +117,20 @@ async function refreshWindow(): Promise<void> {
 }
 
 /**
+ * mpv 是一个独立的原生窗口。关闭它之后 macOS 不一定会把焦点还给 Electron
+ * （例如通过窗口快捷键关闭时，焦点可能落到 Finder），遥控器按键也就发不到页面上。
+ * 播放器退出时主动把主窗口拉回前台。
+ */
+function focusMainWindowAfterPlayback(): void {
+    const mainWindow = getMainWindow();
+    if (mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!mainWindow.isVisible()) mainWindow.show();
+    if (process.platform === 'darwin') app.focus({ steal: true });
+    mainWindow.focus();
+}
+
+/**
  * 创建播放器事件处理器
  * @param fnapi - API服务实例
  * @param itemGuid - 当前播放项的GUID
@@ -170,6 +184,7 @@ function eventHandler(fnapi: fn.ApiService) {
 
             case ply.EventType.EXIT:
                 const event = data as ply.PlayExitData;
+                focusMainWindowAfterPlayback();
                 if (event.code !== 0) {
                     log.error(`播放器异常退出 (code ${event.code})`);
                     await new Promise(resolve => setTimeout(resolve, 50));
