@@ -86,12 +86,12 @@ function injectStyle(): void {
             z-index: 9999;
             box-sizing: border-box;
             border: 4px solid #ffd166;
-            border-radius: var(--fntv-remote-ring-radius, 14px);
+            border-radius: var(--fntv-remote-ring-radius, 8px);
             box-shadow: inset 0 0 0 2px rgba(66, 32, 0, .55), inset 0 0 20px rgba(255, 209, 102, .28);
             pointer-events: none;
         }
         /* 卡片底部是片名/年份文字；焦点框向下探出 8px，不盖住文字，也给横向海报栏补足裁剪空间。 */
-        .${FOCUS_CLASS}:is(.card-root, .continue-card-root, .library-card-root)::after {
+        .${FOCUS_CLASS}:is(.card-root, .continue-card-root)::after {
             bottom: -8px;
         }
         .ms-container[class~="!overflow-x-scroll"] {
@@ -479,7 +479,7 @@ function setCurrent(target: RemoteTarget): void {
     focusedSurface = target.surface;
     current = target;
     const radius = Number.parseFloat(window.getComputedStyle(focusedSurface).borderTopLeftRadius) || 0;
-    focusedSurface.style.setProperty('--fntv-remote-ring-radius', `${Math.max(radius, 14)}px`);
+    focusedSurface.style.setProperty('--fntv-remote-ring-radius', `${Math.max(radius, 8)}px`);
     if (engaged) focusedSurface.classList.add(FOCUS_CLASS);
     // 新页面内容还没加载完时，先临时落到侧栏的焦点不记入当前路由，
     // 否则 pickDefault 会一直命中这个临时焦点，等不到真正的海报 / 播放按钮。
@@ -525,6 +525,19 @@ function pickInDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[]
     const originY = origin.top + origin.height / 2;
     let best: RemoteTarget | null = null;
     let bestScore = Number.POSITIVE_INFINITY;
+
+    // 首页「影视」这类分区标题位于海报行上方。只有最左侧海报能靠几何位置摸到标题，
+    // 其余列会直接越过标题，跳到「继续观看」甚至顶部搜索按钮。在海报卡上按上时，
+    // 先回到同一分区内、真正承载整行内容的标题按钮。
+    if (direction === 'up' && currentTarget.surface.matches('.card-root')) {
+        const section = currentTarget.surface.closest('div.relative');
+        const heading = section
+            ? candidates.find(candidate => candidate.el.matches(SECTION_LINK_SELECTOR)
+                && section.contains(candidate.el)
+                && candidate.surface.getBoundingClientRect().bottom <= origin.top + 1)
+            : null;
+        if (heading) return heading;
+    }
 
     for (const candidate of candidates) {
         if (candidate.el === currentTarget.el) continue;
