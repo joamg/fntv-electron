@@ -1,0 +1,740 @@
+// preload/plugins/remoteNavigation.ts
+// 让小米蓝牙遥控器（在 macOS 上表现为键盘）可以像电视遥控器一样浏览飞牛影视。
+import { registerHook, HookType } from '../core/hooks';
+
+type Direction = 'left' | 'right' | 'up' | 'down';
+type RemoteCommand = Direction | 'enter' | 'back' | 'home' | 'help';
+
+interface RemoteTarget {
+    el: HTMLElement;
+    surface: HTMLElement;
+    key: string;
+    label: string;
+    overlay: boolean;
+}
+
+const FOCUS_CLASS = 'fntv-remote-focused';
+const CARD_SELECTOR = '.card-root, .continue-card-root';
+const OVERLAY_SELECTOR = [
+    '.semi-modal-wrap',
+    '.semi-modal',
+    '.semi-modal-content',
+    '.semi-sidesheet',
+    '.semi-sidesheet-inner',
+    '.semi-popover',
+    '.semi-dropdown',
+    '[role="dialog"]',
+    '[role="menu"]',
+    '[role="listbox"]',
+].join(',');
+const INTERACTIVE_SELECTOR = [
+    'a[href]',
+    'button',
+    '[role="button"]',
+    '[role="menuitem"]',
+    '[role="option"]',
+    '[role="tab"]',
+    '[role="checkbox"]',
+    '[role="switch"]',
+].join(',');
+
+let initialized = false;
+let engaged = false;
+let helpOpen = false;
+let current: RemoteTarget | null = null;
+let focusedSurface: HTMLElement | null = null;
+let lastPath = '';
+let overlayWasOpen = false;
+let remoteActionAt = 0;
+let ensureTimer: number | null = null;
+let hintTimer: number | null = null;
+let hintShown = false;
+let ignoreProgrammaticEscape = false;
+let pendingContentFocus = false;
+let pendingContentFocusUntil = 0;
+const lastFocusByPath = new Map<string, string>();
+
+function collapseText(value: string | null | undefined): string {
+    return (value || '').replace(/\s+/g, ' ').trim();
+}
+
+function pageKey(): string {
+    return `${location.pathname}${location.search}`;
+}
+
+function injectStyle(): void {
+    if (document.getElementById('fntv-remote-style')) return;
+    const style = document.createElement('style');
+    style.id = 'fntv-remote-style';
+    style.textContent = `
+        .${FOCUS_CLASS} {
+            position: relative !important;
+            z-index: 50 !important;
+            outline: 4px solid #ffb100 !important;
+            outline-offset: 3px !important;
+            box-shadow: 0 0 0 2px rgba(0, 0, 0, .7), 0 0 24px rgba(255, 177, 0, .65) !important;
+            scroll-margin: 72px 64px 48px 64px;
+        }
+        #fntv-remote-help, #fntv-remote-hint {
+            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+            pointer-events: none;
+        }
+        #fntv-remote-help {
+            position: fixed;
+            right: 24px;
+            bottom: 24px;
+            z-index: 100001;
+            width: 320px;
+            box-sizing: border-box;
+            padding: 16px 18px 14px;
+            border-radius: 16px;
+            border: 1px solid rgba(255, 255, 255, .16);
+            background: rgba(24, 24, 28, .95);
+            color: #fff;
+            box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
+            font-size: 13px;
+            line-height: 1.45;
+            display: none;
+        }
+        #fntv-remote-help .fntv-remote-title {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            font-size: 15px;
+            font-weight: 600;
+        }
+        #fntv-remote-help .fntv-remote-tag {
+            font-size: 11px;
+            font-weight: 400;
+            color: #ffcc4d;
+            letter-spacing: .5px;
+        }
+        #fntv-remote-help .fntv-remote-row {
+            display: flex;
+            gap: 10px;
+            margin: 5px 0;
+        }
+        #fntv-remote-help .fntv-remote-key {
+            flex: 0 0 96px;
+            color: #ffcc4d;
+            font-weight: 600;
+        }
+        #fntv-remote-help .fntv-remote-desc { flex: 1; color: #f2f2f5; }
+        #fntv-remote-help .fntv-remote-divider {
+            height: 1px;
+            margin: 10px 0 8px;
+            background: rgba(255, 255, 255, .14);
+        }
+        #fntv-remote-help .fntv-remote-foot {
+            margin-top: 10px;
+            color: rgba(255, 255, 255, .55);
+            font-size: 11px;
+        }
+        #fntv-remote-hint {
+            position: fixed;
+            left: 50%;
+            bottom: 28px;
+            transform: translateX(-50%);
+            z-index: 100001;
+            display: none;
+            padding: 9px 16px;
+            border-radius: 999px;
+            background: rgba(24, 24, 28, .9);
+            color: #fff;
+            font-size: 13px;
+            box-shadow: 0 8px 26px rgba(0, 0, 0, .35);
+            white-space: nowrap;
+        }
+        .fntv-remote-sr {
+            position: fixed !important;
+            width: 1px !important;
+            height: 1px !important;
+            overflow: hidden !important;
+            clip-path: inset(50%) !important;
+            opacity: 0 !important;
+            pointer-events: none !important;
+        }
+    `;
+    document.head.appendChild(style);
+}
+
+function createUi(): void {
+    if (document.getElementById('fntv-remote-help')) return;
+
+    const help = document.createElement('div');
+    help.id = 'fntv-remote-help';
+    help.setAttribute('data-fntv-remote-ui', '');
+    help.setAttribute('role', 'dialog');
+    help.setAttribute('aria-label', '小米遥控器按键说明');
+    help.innerHTML = `
+        <div class="fntv-remote-title"><span>小米遥控器</span><span class="fntv-remote-tag">按键说明</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">方向键</span><span class="fntv-remote-desc">移动焦点，可跨区浏览海报</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">OK / 确定</span><span class="fntv-remote-desc">进入详情 / 执行选中操作</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">返回上一层 / 关闭弹窗</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">主页 / TV</span><span class="fntv-remote-desc">回到首页并选中海报</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">菜单 / 语音</span><span class="fntv-remote-desc">显示或隐藏本说明</span></div>
+        <div class="fntv-remote-divider"></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">播放中</span><span class="fntv-remote-desc">OK 暂停/继续 · 左右快退/快进 10 秒</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key"></span><span class="fntv-remote-desc">上下调节音量 · 返回退出播放</span></div>
+        <div class="fntv-remote-foot">音量键由 macOS 系统音量处理。按「菜单」键关闭本说明。</div>
+    `;
+    document.body.appendChild(help);
+
+    const hint = document.createElement('div');
+    hint.id = 'fntv-remote-hint';
+    hint.setAttribute('data-fntv-remote-ui', '');
+    hint.setAttribute('aria-hidden', 'true');
+    hint.textContent = '小米遥控器已启用 · 按「菜单」键查看按键说明';
+    document.body.appendChild(hint);
+
+    const status = document.createElement('div');
+    status.id = 'fntv-remote-status';
+    status.className = 'fntv-remote-sr';
+    status.setAttribute('data-fntv-remote-ui', '');
+    status.setAttribute('aria-live', 'polite');
+    status.setAttribute('aria-atomic', 'true');
+    document.body.appendChild(status);
+}
+
+function getOverlayRoots(): HTMLElement[] {
+    const roots: HTMLElement[] = [];
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>(OVERLAY_SELECTOR))) {
+        if (el.closest('[data-fntv-remote-ui]') || el.closest('#custom-titlebar')) continue;
+        if (el.getAttribute('aria-hidden') === 'true') continue;
+        if (!isRendered(el)) continue;
+        roots.push(el);
+    }
+    return roots;
+}
+
+function isRendered(el: HTMLElement): boolean {
+    if (!el.isConnected) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return false;
+    let node: HTMLElement | null = el;
+    let opacity = 1;
+    while (node && node !== document.documentElement) {
+        const style = window.getComputedStyle(node);
+        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+        opacity *= Number.parseFloat(style.opacity || '1');
+        if (opacity < 0.05) return false;
+        node = node.parentElement;
+    }
+    return true;
+}
+
+function isUsable(el: HTMLElement): boolean {
+    if (!isRendered(el)) return false;
+    if (el.matches(':disabled, [aria-disabled="true"], [aria-hidden="true"]')) return false;
+    if (el.closest('[inert]')) return false;
+    if (window.getComputedStyle(el).pointerEvents === 'none') return false;
+    return true;
+}
+
+function isEditable(el: Element | null): boolean {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el.isContentEditable) return true;
+    if (el instanceof HTMLTextAreaElement) return true;
+    if (el instanceof HTMLInputElement) {
+        return !['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'image', 'file'].includes(el.type);
+    }
+    return false;
+}
+
+function isSearchInput(el: Element | null): boolean {
+    return el instanceof HTMLInputElement
+        && el.type === 'text'
+        && /搜索片名|搜索/.test(el.placeholder || '');
+}
+
+/**
+ * 飞牛影视的搜索框是页头内联输入框，不是弹窗。遥控器的返回键应当退出搜索，
+ * 而不是让空输入框一直吞掉所有按键。通过点击内容区触发页面的外部点击处理。
+ */
+function closeSearchInput(): void {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLInputElement)) return;
+    active.blur();
+    const scroller = Array.from(document.querySelectorAll<HTMLElement>('.ms-container'))
+        .find(el => isRendered(el) && el.scrollWidth > el.clientWidth + 20 && el.querySelector('.card-root, .continue-card-root'))
+        || Array.from(document.querySelectorAll<HTMLElement>('.ms-container')).find(isRendered);
+    const target: HTMLElement = scroller || document.body;
+    const rect = target.getBoundingClientRect();
+    const init: MouseEventInit = {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: rect.left + 4,
+        clientY: rect.top + 4,
+    };
+    target.dispatchEvent(new MouseEvent('mousedown', init));
+    target.dispatchEvent(new MouseEvent('mouseup', init));
+    target.dispatchEvent(new MouseEvent('click', init));
+    window.setTimeout(() => {
+        if (document.activeElement === active) active.blur();
+    }, 80);
+}
+
+function targetLabel(el: HTMLElement, surface: HTMLElement): string {
+    const own = collapseText(el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText);
+    if (own) return own.slice(0, 80);
+    const surfaceText = collapseText(surface.innerText);
+    if (surfaceText) return surfaceText.slice(0, 80);
+    const imageAlt = surface.querySelector('img[alt]')?.getAttribute('alt');
+    if (imageAlt) return imageAlt.slice(0, 80);
+    return el.tagName === 'BUTTON' ? '按钮' : '链接';
+}
+
+function baseTargetKey(el: HTMLElement): string {
+    const href = el.getAttribute('href');
+    if (href) return `href:${href}`;
+    const label = collapseText(el.innerText || el.getAttribute('aria-label') || el.getAttribute('title')).slice(0, 80);
+    return `el:${el.tagName}:${label}:${el.className.toString().slice(0, 80)}`;
+}
+
+function collectCandidates(): RemoteTarget[] {
+    const overlayRoots = getOverlayRoots();
+    const overlay = overlayRoots.length > 0;
+    const inScope = (el: HTMLElement): boolean => {
+        if (!overlay) return true;
+        return overlayRoots.some(root => root.contains(el));
+    };
+
+    const targets: RemoteTarget[] = [];
+    const seen = new Set<HTMLElement>();
+    const keyCounts = new Map<string, number>();
+
+    const add = (el: HTMLElement, surface: HTMLElement): void => {
+        if (seen.has(el)) return;
+        const base = baseTargetKey(el);
+        const count = keyCounts.get(base) || 0;
+        keyCounts.set(base, count + 1);
+        seen.add(el);
+        targets.push({
+            el,
+            surface,
+            key: count === 0 ? base : `${base}#${count}`,
+            label: targetLabel(el, surface),
+            overlay,
+        });
+    };
+
+    // 海报 / 继续观看卡片：整张卡片是一个焦点，避免把同一卡片的图片链接和标题链接当成两个目标。
+    for (const card of Array.from(document.querySelectorAll<HTMLElement>(CARD_SELECTOR))) {
+        if (!inScope(card) || !isRendered(card)) continue;
+        const anchors = Array.from(card.querySelectorAll<HTMLElement>('a[href]')).filter(anchor => {
+            const rect = anchor.getBoundingClientRect();
+            return rect.width >= 2 && rect.height >= 2;
+        });
+        if (anchors.length === 0) continue;
+        const anchor = anchors.find(item => collapseText(item.innerText).length > 0) || anchors[0];
+        add(anchor, card);
+    }
+
+    // 其它按钮、链接（侧栏、详情页操作、筛选器、弹窗里的控件等）。
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>(INTERACTIVE_SELECTOR))) {
+        if (!inScope(el) || !isUsable(el)) continue;
+        if (el.closest(CARD_SELECTOR)) continue; // 已由上面的整卡焦点代表
+        if (el.closest('[data-fntv-remote-ui]')) continue;
+        if (el instanceof HTMLAnchorElement && (!el.getAttribute('href') || el.getAttribute('href') === '#')) continue;
+        add(el, el);
+    }
+
+    return targets;
+}
+
+function isContentTarget(target: RemoteTarget): boolean {
+    return target.surface.matches(CARD_SELECTOR)
+        || target.surface.matches('button[data-mpv-detail-intercepted="true"]')
+        || (target.el.matches('button.semi-button-primary') && /播放|继续|下一集/.test(target.label));
+}
+
+function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
+    if (candidates.length === 0) return null;
+    // 弹窗 / 弹出菜单打开时，优先在弹窗内部操作。
+    if (candidates[0].overlay) return candidates[0];
+
+    const remembered = lastFocusByPath.get(pageKey());
+    if (remembered) {
+        const match = candidates.find(item => item.key === remembered);
+        if (match) return match;
+    }
+
+    const primary = candidates.find(item => {
+        if (item.surface.matches('button[data-mpv-detail-intercepted="true"]')) return true;
+        return item.el.matches('button.semi-button-primary') && /播放|继续|下一集/.test(item.label);
+    });
+    if (primary) return primary;
+
+    const card = candidates.find(item => item.surface.matches(CARD_SELECTOR));
+    if (card) return card;
+    return candidates[0];
+}
+
+function clearRing(): void {
+    if (focusedSurface) {
+        focusedSurface.classList.remove(FOCUS_CLASS);
+        focusedSurface = null;
+    }
+}
+
+function setCurrent(target: RemoteTarget): void {
+    if (focusedSurface && focusedSurface !== target.surface) focusedSurface.classList.remove(FOCUS_CLASS);
+    focusedSurface = target.surface;
+    current = target;
+    if (engaged) focusedSurface.classList.add(FOCUS_CLASS);
+    if (!target.overlay) lastFocusByPath.set(pageKey(), target.key);
+
+    const status = document.getElementById('fntv-remote-status');
+    if (status) status.textContent = target.label;
+
+    focusedSurface.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+}
+
+function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
+    let target: RemoteTarget | null = null;
+    if (current) {
+        target = candidates.find(item => item.el === current!.el)
+            || candidates.find(item => item.key === current!.key)
+            || null;
+    }
+    if (!target) target = pickDefault(candidates);
+    // 路由切换后，页面内容（海报/播放按钮）可能晚于侧栏加载；等内容出现再自动把焦点移到内容区。
+    if (pendingContentFocus && Date.now() < pendingContentFocusUntil && engaged && candidates.length > 0 && !candidates[0].overlay) {
+        const preferred = pickDefault(candidates);
+        if (preferred && isContentTarget(preferred) && (!target || !isContentTarget(target))) {
+            target = preferred;
+        }
+        if (preferred && isContentTarget(preferred)) pendingContentFocus = false;
+    }
+    if (!target) {
+        current = null;
+        clearRing();
+        return null;
+    }
+    setCurrent(target);
+    return target;
+}
+
+function pickInDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[], direction: Direction): RemoteTarget | null {
+    const origin = currentTarget.surface.getBoundingClientRect();
+    const originX = origin.left + origin.width / 2;
+    const originY = origin.top + origin.height / 2;
+    let best: RemoteTarget | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (const candidate of candidates) {
+        if (candidate.el === currentTarget.el) continue;
+        const rect = candidate.surface.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) continue;
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        let primary = 0;
+        let cross = 0;
+        if (direction === 'left') {
+            if (rect.right > origin.left + 1 && x >= originX) continue;
+            primary = originX - x;
+            cross = Math.abs(originY - y);
+        } else if (direction === 'right') {
+            if (rect.left < origin.right - 1 && x <= originX) continue;
+            primary = x - originX;
+            cross = Math.abs(originY - y);
+        } else if (direction === 'up') {
+            if (rect.bottom > origin.top + 1 && y >= originY) continue;
+            primary = originY - y;
+            cross = Math.abs(originX - x);
+        } else {
+            if (rect.top < origin.bottom - 1 && y <= originY) continue;
+            primary = y - originY;
+            cross = Math.abs(originX - x);
+        }
+        if (primary <= 1) continue;
+
+        // 以视线方向的距离为主，并惩罚偏离轴线的距离，让方向键移动符合直觉。
+        const score = primary + cross * 3.2;
+        if (score < bestScore) {
+            bestScore = score;
+            best = candidate;
+        }
+    }
+    return best;
+}
+
+function moveFocus(direction: Direction): void {
+    const candidates = collectCandidates();
+    const target = ensureCurrent(candidates);
+    if (!target) return;
+    const next = pickInDirection(target, candidates, direction);
+    if (next) setCurrent(next);
+}
+
+function showHintOnce(): void {
+    if (hintShown) return;
+    hintShown = true;
+    const hint = document.getElementById('fntv-remote-hint');
+    if (!hint) return;
+    hint.style.display = 'block';
+    if (hintTimer !== null) window.clearTimeout(hintTimer);
+    hintTimer = window.setTimeout(() => {
+        hint.style.display = 'none';
+        hintTimer = null;
+    }, 4500);
+}
+
+function setHelpOpen(open: boolean): void {
+    helpOpen = open;
+    const help = document.getElementById('fntv-remote-help');
+    if (help) help.style.display = open ? 'block' : 'none';
+    if (open) {
+        const hint = document.getElementById('fntv-remote-hint');
+        if (hint) hint.style.display = 'none';
+    } else {
+        scheduleEnsure(30);
+    }
+}
+
+function findCloseButton(roots: HTMLElement[]): HTMLElement | null {
+    const closeWords = /^(关闭|取消|close|cancel)$/i;
+    for (const root of roots) {
+        const controls = Array.from(root.querySelectorAll<HTMLElement>('button, [role="button"], a[aria-label]'));
+        for (const control of controls) {
+            if (!isRendered(control) || control.closest('[data-fntv-remote-ui]')) continue;
+            const aria = collapseText(control.getAttribute('aria-label'));
+            const title = collapseText(control.getAttribute('title'));
+            const text = collapseText(control.innerText);
+            if (closeWords.test(aria) || closeWords.test(title) || closeWords.test(text)) return control;
+            if (/close/i.test(control.className.toString())) return control;
+        }
+    }
+    return null;
+}
+
+function closeOverlay(roots: HTMLElement[]): void {
+    const closeButton = findCloseButton(roots);
+    current = null;
+    clearRing();
+
+    if (closeButton) {
+        remoteActionAt = Date.now();
+        closeButton.click();
+        scheduleEnsure(120);
+        return;
+    }
+
+    // 大多数 Semi UI 弹窗监听 Escape；派发一个键盘事件让应用自己关闭它。
+    const target = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
+    ignoreProgrammaticEscape = true;
+    try {
+        target.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Escape',
+            code: 'Escape',
+            keyCode: 27,
+            which: 27,
+            bubbles: true,
+            cancelable: true,
+        }));
+    } finally {
+        ignoreProgrammaticEscape = false;
+    }
+    window.setTimeout(() => {
+        const remaining = getOverlayRoots();
+        if (remaining.length === 0) return;
+        const fallback = findCloseButton(remaining);
+        if (fallback) {
+            remoteActionAt = Date.now();
+            fallback.click();
+        }
+    }, 180);
+    scheduleEnsure(240);
+}
+
+function handleBack(): void {
+    const roots = getOverlayRoots();
+    if (roots.length > 0) {
+        closeOverlay(roots);
+        return;
+    }
+    if (location.pathname === '/v' || location.pathname === '/v/') return;
+
+    const backButton = Array.from(document.querySelectorAll<HTMLElement>('button[aria-label="返回"]')).find(isRendered);
+    remoteActionAt = Date.now();
+    if (backButton) {
+        backButton.click();
+        return;
+    }
+    if (history.length > 1) history.back();
+}
+
+function handleHome(): void {
+    const roots = getOverlayRoots();
+    if (roots.length > 0) {
+        closeOverlay(roots);
+        return;
+    }
+    if (location.pathname === '/v' || location.pathname === '/v/') {
+        current = null;
+        clearRing();
+        lastFocusByPath.delete(pageKey());
+        pendingContentFocus = true;
+        pendingContentFocusUntil = Date.now() + 1500;
+        ensureCurrent(collectCandidates());
+        return;
+    }
+    const homeLink = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href]'))
+        .find(link => link.getAttribute('href') === '/v' && isRendered(link));
+    remoteActionAt = Date.now();
+    if (homeLink) {
+        homeLink.click();
+    } else {
+        location.assign('/v');
+    }
+}
+
+function activateTarget(target: RemoteTarget): void {
+    remoteActionAt = Date.now();
+    target.el.click();
+}
+
+function mapKey(event: KeyboardEvent): RemoteCommand | null {
+    switch (event.key) {
+        case 'ArrowLeft': return 'left';
+        case 'ArrowRight': return 'right';
+        case 'ArrowUp': return 'up';
+        case 'ArrowDown': return 'down';
+        case 'Enter': return 'enter';
+        case 'Backspace':
+        case 'Escape':
+        case 'BrowserBack': return 'back';
+        case 'Home':
+        case 'BrowserHome':
+        case '`': return 'home'; // 小米遥控器 TV 键在 macOS 上对应反引号键
+        case 'ContextMenu':
+        case 'Apps':
+        case 'F5': return 'help'; // 语音键在 macOS 上表现为 F5
+        default: return null;
+    }
+}
+
+function onKeyDown(event: KeyboardEvent): void {
+    if (ignoreProgrammaticEscape || event.defaultPrevented || event.isComposing) return;
+    const command = mapKey(event);
+    if (!command) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+
+    if (helpOpen) {
+        consume(event);
+        if (!event.repeat) setHelpOpen(false);
+        return;
+    }
+
+    const overlayOpen = getOverlayRoots().length > 0;
+    const editable = isEditable(document.activeElement);
+    // 搜索框是页头内联控件：返回键关闭搜索，其他按键仍交给输入框正常编辑。
+    if (command === 'back' && isSearchInput(document.activeElement)) {
+        consume(event);
+        closeSearchInput();
+        return;
+    }
+    // 在输入框里不抢方向键 / 回车；但在弹窗里按「返回」仍然关闭弹窗。
+    if (editable && !(overlayOpen && command === 'back')) return;
+
+    consume(event);
+    if (event.repeat && command !== 'left' && command !== 'right' && command !== 'up' && command !== 'down') {
+        return;
+    }
+
+    engaged = true;
+    showHintOnce();
+
+    switch (command) {
+        case 'left':
+        case 'right':
+        case 'up':
+        case 'down':
+            moveFocus(command);
+            break;
+        case 'enter': {
+            const target = ensureCurrent(collectCandidates());
+            if (target) activateTarget(target);
+            break;
+        }
+        case 'back':
+            handleBack();
+            break;
+        case 'home':
+            handleHome();
+            break;
+        case 'help':
+            setHelpOpen(true);
+            break;
+    }
+}
+
+function consume(event: KeyboardEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+}
+
+function scheduleEnsure(delay = 60): void {
+    if (ensureTimer !== null) return;
+    ensureTimer = window.setTimeout(() => {
+        ensureTimer = null;
+        if (!engaged || helpOpen) return;
+        const candidates = collectCandidates();
+        const target = ensureCurrent(candidates);
+        if (!target && candidates.length === 0 && getOverlayRoots().length > 0) {
+            // 弹窗内容可能异步挂载，稍后再试一次。
+            scheduleEnsure(120);
+        }
+    }, delay);
+}
+
+function onDomMutation(): void {
+    const path = pageKey();
+    if (path !== lastPath) {
+        const navigatedByRemote = Date.now() - remoteActionAt < 3000;
+        lastPath = path;
+        current = null;
+        clearRing();
+        pendingContentFocus = true;
+        pendingContentFocusUntil = Date.now() + 3000;
+        if (navigatedByRemote) engaged = true;
+        overlayWasOpen = getOverlayRoots().length > 0;
+        scheduleEnsure(80);
+        return;
+    }
+
+    const overlayOpen = getOverlayRoots().length > 0;
+    if (overlayOpen !== overlayWasOpen) {
+        overlayWasOpen = overlayOpen;
+        if (engaged) scheduleEnsure(80);
+        return;
+    }
+    if (engaged && (!current || !current.surface.isConnected || !isRendered(current.surface))) {
+        scheduleEnsure(80);
+    }
+}
+
+function onPointerDown(): void {
+    engaged = false;
+    clearRing();
+}
+
+function initRemoteNavigation(): void {
+    if (initialized || !document.body) return;
+    initialized = true;
+    injectStyle();
+    createUi();
+    lastPath = pageKey();
+    overlayWasOpen = getOverlayRoots().length > 0;
+
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    new MutationObserver(onDomMutation).observe(document.body, { childList: true, subtree: true });
+}
+
+registerHook(HookType.OnReady, initRemoteNavigation);
+
+export {};

@@ -65,6 +65,9 @@ export class MpvPlayer extends BasePlayer {
             // 启动 MPV 并加载媒体
             await this.mpvInstance.start()
 
+            // macOS 上 mpv 是独立窗口；遥控器按键会先进入 mpv，因此在播放器内注册遥控键位。
+            await this.setupRemoteKeybindings();
+
             // 将所有的infos按顺序加入播放列表，并且播放第pos个视频
             await this.loadPlaylistItems(infos, pos);
 
@@ -81,6 +84,34 @@ export class MpvPlayer extends BasePlayer {
             };
             this.emitEvent(EventType.ERROR, errorEvent);
             return false;
+        }
+    }
+
+    /**
+     * 为 macOS 上的小米蓝牙遥控器注册播放器内按键。
+     * 遥控器在系统里表现为键盘，mpv 获得焦点时页面收不到这些按键，所以需要交给 mpv 自己处理。
+     */
+    private async setupRemoteKeybindings(): Promise<void> {
+        if (!this.mpvInstance || process.platform !== 'darwin') return;
+
+        const bindings: Array<[string, string]> = [
+            ['ENTER', 'cycle pause'],
+            ['LEFT', 'seek -10'],
+            ['RIGHT', 'seek 10'],
+            ['UP', 'add volume 5'],
+            ['DOWN', 'add volume -5'],
+            ['BS', 'quit'],
+            ['ESC', 'quit'],
+        ];
+
+        const results = await Promise.allSettled(bindings.map(([key, action]) =>
+            this.mpvInstance!.command('keybind', [key, action])
+        ));
+        for (let i = 0; i < results.length; i++) {
+            const result = results[i];
+            if (result.status === 'rejected') {
+                log.warn(`设置 mpv 遥控键位 ${bindings[i][0]} 失败:`, result.reason);
+            }
         }
     }
 
