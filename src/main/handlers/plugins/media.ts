@@ -29,6 +29,7 @@ interface PlayRequest {
 // 全局播放器实例引用
 let currentPlayer: ply.BasePlayer | null = null;
 let playbackStarting = false;
+let isQuitting = false;
 
 // MPV播放器路径缓存
 let cachedPlayerPath: string | null = null;
@@ -122,6 +123,7 @@ async function refreshWindow(): Promise<void> {
  * 播放器退出时主动把主窗口拉回前台。
  */
 function focusMainWindowAfterPlayback(): void {
+    if (isQuitting || BrowserWindow.getAllWindows().length === 0) return;
     const mainWindow = getMainWindow();
     if (mainWindow.isDestroyed()) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -435,6 +437,7 @@ function processSingleMedia(info: fn.PlayInfo): ply.PlayItem {
 
 // 应用退出前清理播放器
 function handleBeforeQuit(): void {
+    isQuitting = true;
     if (currentPlayer) {
         log.info('应用退出前关闭播放器');
         currentPlayer.stop();

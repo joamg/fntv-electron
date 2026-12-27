@@ -1,6 +1,7 @@
 // preload/plugins/remoteNavigation.ts
 // 让小米蓝牙遥控器（在 macOS 上表现为键盘）可以像电视遥控器一样浏览飞牛影视。
 import { registerHook, HookType } from '../core/hooks';
+import logger from '../core/logger';
 
 type Direction = 'left' | 'right' | 'up' | 'down';
 type RemoteCommand = Direction | 'enter' | 'back' | 'home' | 'help';
@@ -76,6 +77,10 @@ let ignoreProgrammaticEscape = false;
 let pendingContentFocus = false;
 let pendingContentFocusUntil = 0;
 let activatedSidebarPath = '';
+let lastSubtitleTrigger: HTMLElement | null = null;
+let lastOverlayTrigger: HTMLElement | null = null;
+let restoreOverlayTrigger = false;
+let tabRingRafId: number | null = null;
 const lastFocusByPath = new Map<string, string>();
 
 function collapseText(value: string | null | undefined): string {
@@ -366,6 +371,7 @@ function getOverlayRoots(): HTMLElement[] {
     const roots: HTMLElement[] = [];
     for (const el of Array.from(document.querySelectorAll<HTMLElement>(OVERLAY_SELECTOR))) {
         if (el.closest('[data-fntv-remote-ui]') || el.closest('#custom-titlebar')) continue;
+        if (el.matches(HOVER_POPOVER_SELECTOR) && el.closest('.semi-toast-wrapper, .semi-notification-list')) continue;
         if (el.getAttribute('aria-hidden') === 'true') continue;
         if (!isRendered(el)) continue;
         roots.push(el);
@@ -590,7 +596,14 @@ function updateTabFocusRing(): void {
         ? focusedSurface.firstElementChild
         : focusedSurface;
     const rect = label.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2) {
+    if (
+        rect.width < 2
+        || rect.height < 2
+        || rect.bottom <= 0
+        || rect.top >= window.innerHeight
+        || rect.right <= 0
+        || rect.left >= window.innerWidth
+    ) {
         ring.style.display = 'none';
         return;
     }
@@ -606,6 +619,14 @@ function updateTabFocusRing(): void {
         ring.style.width = `${rect.width + 8}px`;
         ring.style.height = `${rect.height + 8}px`;
     }
+}
+
+function scheduleTabFocusRingUpdate(): void {
+    if (tabRingRafId !== null) return;
+    tabRingRafId = window.requestAnimationFrame(() => {
+        tabRingRafId = null;
+        updateTabFocusRing();
+    });
 }
 
 function clearRing(): void {
@@ -806,8 +827,10 @@ function closeOverlay(roots: HTMLElement[]): void {
 
     // 字幕弹层由 hover 打开，不是 Semi Dropdown，Escape 也关不掉。
     if (roots.some(root => root.matches(HOVER_POPOVER_SELECTOR))) {
-        const trigger = Array.from(document.querySelectorAll<HTMLElement>(SUBTITLE_TRIGGER_SELECTOR))
-            .find(isRendered);
+        const trigger = (lastSubtitleTrigger && lastSubtitleTrigger.isConnected && isRendered(lastSubtitleTrigger))
+            ? lastSubtitleTrigger
+            : Array.from(document.querySelectorAll<HTMLElement>(SUBTITLE_TRIGGER_SELECTOR)).find(isRendered);
+        lastSubtitleTrigger = null;
         if (trigger) {
             remoteActionAt = Date.now();
             trigger.dispatchEvent(new MouseEvent('mouseout', {
@@ -856,6 +879,7 @@ function handleBack(): void {
     activatedSidebarPath = '';
     const roots = getOverlayRoots();
     if (roots.length > 0) {
+        restoreOverlayTrigger = true;
         closeOverlay(roots);
         return;
     }
@@ -899,7 +923,12 @@ function handleHome(): void {
 function activateTarget(target: RemoteTarget): void {
     remoteActionAt = Date.now();
     activatedSidebarPath = target.sidebar ? pathFromHref(target.el.getAttribute('href')) : '';
+    if (!target.overlay) {
+        lastOverlayTrigger = target.el;
+        restoreOverlayTrigger = false;
+    }
     if (target.el.matches(SUBTITLE_TRIGGER_SELECTOR)) {
+        lastSubtitleTrigger = target.el;
         // 字幕 / 音频弹层由父级的 onMouseEnter 打开；单纯的 click 不会触发它。
         target.el.dispatchEvent(new MouseEvent('mouseover', {
             bubbles: true,
@@ -944,17 +973,21 @@ function mapKey(event: KeyboardEvent): RemoteCommand | null {
     }
 }
 
+function isModifierOnlyKey(key: string): boolean {
+    return ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn', 'Dead'].includes(key);
+}
+
 function onKeyDown(event: KeyboardEvent): void {
     if (ignoreProgrammaticEscape || event.defaultPrevented || event.isComposing) return;
-    const command = mapKey(event);
-    if (!command) return;
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
-
     if (helpOpen) {
+        if (isModifierOnlyKey(event.key)) return;
         consume(event);
         if (!event.repeat) setHelpOpen(false);
         return;
     }
+    const command = mapKey(event);
+    if (!command) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
 
     const overlayOpen = getOverlayRoots().length > 0;
     const editable = isEditable(document.activeElement);
@@ -1055,6 +1088,19 @@ function onDomMutation(): void {
         overlayWasOpen = overlayOpen;
         if (engaged) {
             if (!overlayOpen) {
+                lastSubtitleTrigger = null;
+                if (restoreOverlayTrigger && lastOverlayTrigger && lastOverlayTrigger.isConnected && isUsable(lastOverlayTrigger)) {
+                    const candidates = collectCandidates();
+                    const triggerTarget = candidates.find(item => item.el === lastOverlayTrigger);
+                    restoreOverlayTrigger = false;
+                    lastOverlayTrigger = null;
+                    if (triggerTarget) {
+                        setCurrent(triggerTarget);
+                        return;
+                    }
+                }
+                restoreOverlayTrigger = false;
+                lastOverlayTrigger = null;
                 // 在排序菜单里确认后，按钮文字可能改变（例如 添加日期 → 发行日期），
                 // 旧记忆键会失效；此时列表也常会异步刷新。列表就绪后优先回到内容卡片，
                 // 不要让焦点临时落到第一个侧栏链接上。
@@ -1083,7 +1129,9 @@ function onPointerDown(): void {
 
 function initRemoteNavigation(): void {
     if (initialized || !document.body) return;
+    if (process.platform !== 'darwin' || location.protocol === 'file:') return;
     initialized = true;
+    logger.info('Initializing Xiaomi remote navigation plugin...');
     injectStyle();
     createUi();
     lastPath = pageKey();
@@ -1091,8 +1139,8 @@ function initRemoteNavigation(): void {
 
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('scroll', updateTabFocusRing, true);
-    window.addEventListener('resize', updateTabFocusRing);
+    document.addEventListener('scroll', scheduleTabFocusRingUpdate, true);
+    window.addEventListener('resize', scheduleTabFocusRingUpdate);
     new MutationObserver(onDomMutation).observe(document.body, { childList: true, subtree: true });
 }
 

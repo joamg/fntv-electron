@@ -16,7 +16,6 @@ import { PlayerFactory } from '../factory';
 import log from '../../logger';
 import NodeMpv, { TimePosition } from 'node-mpv-2';
 
-const REMOTE_OK_SCRIPT_PATH = path.join(os.tmpdir(), 'fntv-mpv-remote-ok.lua');
 const REMOTE_OK_SCRIPT = `
 -- 小米遥控器 OK 键：单击暂停 / 继续，350ms 内双击切换全屏。
 -- 延迟单击是为了区分双击，避免切换全屏时顺带暂停。
@@ -62,6 +61,8 @@ export class MpvPlayer extends BasePlayer {
     // 播放列表相关
     private playlistItems: PlayItem[] = [];
     private playlistFilePath: string = '';
+    private remoteScriptPath: string = '';
+    private hasExited: boolean = false;
 
     constructor(config: Config) {
         super(config);
@@ -71,6 +72,7 @@ export class MpvPlayer extends BasePlayer {
      * 播放媒体列表
      */
     async playList(infos: PlayItem[], pos: number, args?: string[]): Promise<boolean> {
+        this.hasExited = false;
         try {
             // 构建 MPV 参数
             const mpvArgs: string[] = [];
@@ -91,8 +93,10 @@ export class MpvPlayer extends BasePlayer {
             );
 
             if (process.platform === 'darwin') {
-                await fs.promises.writeFile(REMOTE_OK_SCRIPT_PATH, REMOTE_OK_SCRIPT, 'utf-8');
-                mpvArgs.push(`--script=${REMOTE_OK_SCRIPT_PATH}`);
+                this.cleanupRemoteScript();
+                this.remoteScriptPath = path.join(os.tmpdir(), `fntv-mpv-remote-ok-${process.pid}-${Date.now()}.lua`);
+                await fs.promises.writeFile(this.remoteScriptPath, REMOTE_OK_SCRIPT, 'utf-8');
+                mpvArgs.push(`--script=${this.remoteScriptPath}`);
             }
 
             let mpvOptions = {
@@ -121,6 +125,7 @@ export class MpvPlayer extends BasePlayer {
             return true;
 
         } catch (error: any) {
+            this.cleanupRemoteScript();
             log.error('MPV 初始化失败:', error);
             const errorEvent: PlayErrorData = {
                 message: error.message || error.toString()
@@ -485,8 +490,12 @@ export class MpvPlayer extends BasePlayer {
      * 处理退出事件
      */
     private handleExit(code: number): void {
-        // 清理播放列表文件
+        if (this.hasExited) return;
+        this.hasExited = true;
+
+        // 清理临时文件
         this.cleanupPlaylistFile();
+        this.cleanupRemoteScript();
 
         // 发射退出事件
         const event: PlayExitData = {
@@ -528,6 +537,25 @@ export class MpvPlayer extends BasePlayer {
     }
 
     /**
+     * 清理遥控器临时 Lua 脚本
+     */
+    private cleanupRemoteScript(): void {
+        if (this.remoteScriptPath && fs.existsSync(this.remoteScriptPath)) {
+            try {
+                fs.unlinkSync(this.remoteScriptPath);
+                if (this.config.debug) {
+                    log.debug(`已清理遥控器脚本文件: ${this.remoteScriptPath}`);
+                }
+            } catch (error) {
+                if (this.config.debug) {
+                    log.debug('清理遥控器脚本文件失败:', error);
+                }
+            }
+            this.remoteScriptPath = '';
+        }
+    }
+
+    /**
      * 停止播放
      */
     stop(): void {
@@ -548,8 +576,9 @@ export class MpvPlayer extends BasePlayer {
             // 手动触发退出事件
             this.handleExit(0);
         } else {
-            // 如果实例已经不存在，也要清理播放列表文件和当前播放项 GUID
+            // 如果实例已经不存在，也要清理临时文件
             this.cleanupPlaylistFile();
+            this.cleanupRemoteScript();
         }
     }
 
