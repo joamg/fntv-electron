@@ -70,10 +70,21 @@ function injectStyle(): void {
         .${FOCUS_CLASS} {
             position: relative !important;
             z-index: 50 !important;
-            outline: 4px solid #ffb100 !important;
-            outline-offset: 3px !important;
-            box-shadow: 0 0 0 2px rgba(0, 0, 0, .7), 0 0 24px rgba(255, 177, 0, .65) !important;
+            outline: none !important;
+            box-shadow: none !important;
             scroll-margin: 72px 64px 48px 64px;
+        }
+        /* 横向卡片栏会裁掉向外伸出的 outline；把淡蓝焦点框画在元素内部的最上层。 */
+        .${FOCUS_CLASS}::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: 9999;
+            box-sizing: border-box;
+            border: 4px solid #8fd8ff;
+            border-radius: inherit;
+            box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .35), inset 0 0 20px rgba(125, 211, 252, .36);
+            pointer-events: none;
         }
         #fntv-remote-help, #fntv-remote-hint {
             font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -84,51 +95,81 @@ function injectStyle(): void {
             right: 24px;
             bottom: 24px;
             z-index: 100001;
-            width: 320px;
+            width: 380px;
+            max-width: calc(100vw - 48px);
             box-sizing: border-box;
-            padding: 16px 18px 14px;
-            border-radius: 16px;
-            border: 1px solid rgba(255, 255, 255, .16);
-            background: rgba(24, 24, 28, .95);
-            color: #fff;
-            box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
+            padding: 18px 22px 16px;
+            border-radius: 20px;
+            border: 1px solid rgba(125, 211, 252, .95);
+            background: rgba(250, 253, 255, .97);
+            color: #1e293b;
+            box-shadow: 0 24px 64px rgba(14, 116, 144, .2), 0 4px 18px rgba(15, 23, 42, .1);
             font-size: 13px;
-            line-height: 1.45;
+            line-height: 1.5;
             display: none;
+            backdrop-filter: blur(18px) saturate(1.2);
         }
         #fntv-remote-help .fntv-remote-title {
             display: flex;
             align-items: center;
             justify-content: space-between;
             margin-bottom: 10px;
-            font-size: 15px;
-            font-weight: 600;
+            color: #0f172a;
+            font-size: 16px;
+            font-weight: 650;
         }
         #fntv-remote-help .fntv-remote-tag {
+            padding: 2px 9px;
+            border-radius: 999px;
+            background: #e0f2fe;
+            color: #0369a1;
             font-size: 11px;
-            font-weight: 400;
-            color: #ffcc4d;
-            letter-spacing: .5px;
+            font-weight: 500;
+            letter-spacing: .3px;
+        }
+        #fntv-remote-help .fntv-remote-section {
+            margin: 6px 0 4px;
+            color: #64748b;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 1px;
         }
         #fntv-remote-help .fntv-remote-row {
-            display: flex;
-            gap: 10px;
+            display: grid;
+            grid-template-columns: 104px minmax(0, 1fr);
+            align-items: start;
+            gap: 12px;
             margin: 5px 0;
         }
         #fntv-remote-help .fntv-remote-key {
-            flex: 0 0 96px;
-            color: #ffcc4d;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
+            width: 100%;
+            min-height: 24px;
+            padding: 2px 8px;
+            border: 1px solid #bae6fd;
+            border-radius: 7px;
+            background: #f0f9ff;
+            color: #0369a1;
+            font-size: 12px;
             font-weight: 600;
+            line-height: 1.35;
+            text-align: center;
+            white-space: nowrap;
         }
-        #fntv-remote-help .fntv-remote-desc { flex: 1; color: #f2f2f5; }
+        #fntv-remote-help .fntv-remote-desc { color: #334155; padding-top: 2px; }
         #fntv-remote-help .fntv-remote-divider {
             height: 1px;
-            margin: 10px 0 8px;
-            background: rgba(255, 255, 255, .14);
+            margin: 12px 0 10px;
+            background: #e2e8f0;
         }
         #fntv-remote-help .fntv-remote-foot {
-            margin-top: 10px;
-            color: rgba(255, 255, 255, .55);
+            margin-top: 12px;
+            padding-top: 10px;
+            border-top: 1px solid #e2e8f0;
+            color: #64748b;
             font-size: 11px;
         }
         #fntv-remote-hint {
@@ -138,12 +179,14 @@ function injectStyle(): void {
             transform: translateX(-50%);
             z-index: 100001;
             display: none;
-            padding: 9px 16px;
+            padding: 10px 18px;
+            border: 1px solid rgba(125, 211, 252, .95);
             border-radius: 999px;
-            background: rgba(24, 24, 28, .9);
-            color: #fff;
+            background: rgba(250, 253, 255, .97);
+            color: #075985;
             font-size: 13px;
-            box-shadow: 0 8px 26px rgba(0, 0, 0, .35);
+            font-weight: 500;
+            box-shadow: 0 12px 30px rgba(2, 132, 199, .18), 0 2px 8px rgba(15, 23, 42, .08);
             white-space: nowrap;
         }
         .fntv-remote-sr {
@@ -154,6 +197,29 @@ function injectStyle(): void {
             clip-path: inset(50%) !important;
             opacity: 0 !important;
             pointer-events: none !important;
+        }
+
+        /* 横向列表按整卡对齐，避免右侧被切掉的下一位演员 / 下一张海报。 */
+        .ms-container[class~="!overflow-x-scroll"] [class~="gap-x-5"] {
+            column-gap: 22px !important;
+        }
+        .ms-container[class~="!overflow-x-scroll"] [class~="w-max"][class~="h-full"] {
+            column-gap: 19px !important;
+        }
+        .ms-container:has(> .continue-card-root) > .continue-card-root {
+            width: calc((100% - 64px) / 4) !important;
+        }
+        .ms-container p[class~="truncate"][class~="w-[120px]"] {
+            width: max-content !important;
+            max-width: 160px !important;
+            margin-left: 50% !important;
+            transform: translateX(-50%);
+            overflow: visible !important;
+            text-overflow: clip !important;
+            white-space: nowrap;
+        }
+        .ms-container div[class~="w-[120px]"][class~="overflow-hidden"] {
+            overflow: visible !important;
         }
     `;
     document.head.appendChild(style);
@@ -169,15 +235,19 @@ function createUi(): void {
     help.setAttribute('aria-label', '小米遥控器按键说明');
     help.innerHTML = `
         <div class="fntv-remote-title"><span>小米遥控器</span><span class="fntv-remote-tag">按键说明</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">方向键</span><span class="fntv-remote-desc">移动焦点，可跨区浏览海报</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">OK / 确定</span><span class="fntv-remote-desc">进入详情 / 执行选中操作</span></div>
+        <div class="fntv-remote-section">浏览与导航</div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">方向键</span><span class="fntv-remote-desc">移动焦点，浏览海报与按钮</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">OK / 确定</span><span class="fntv-remote-desc">进入详情 / 执行选中的操作</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">返回上一层 / 关闭弹窗</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">主页 / TV</span><span class="fntv-remote-desc">回到首页并选中海报</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">主页 / TV</span><span class="fntv-remote-desc">回到首页</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">菜单 / 语音</span><span class="fntv-remote-desc">显示或隐藏本说明</span></div>
         <div class="fntv-remote-divider"></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">播放中</span><span class="fntv-remote-desc">OK 暂停/继续 · 左右快退/快进 10 秒</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key"></span><span class="fntv-remote-desc">上下调节音量 · 返回退出播放</span></div>
-        <div class="fntv-remote-foot">音量键由 macOS 系统音量处理。按「菜单」键关闭本说明。</div>
+        <div class="fntv-remote-section">播放中（MPV）</div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">OK</span><span class="fntv-remote-desc">暂停 / 继续播放</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">左右</span><span class="fntv-remote-desc">快退 / 快进 10 秒</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">上下</span><span class="fntv-remote-desc">减小 / 增大音量</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">退出播放</span></div>
+        <div class="fntv-remote-foot">音量键由 macOS 系统处理 · 按任意键关闭</div>
     `;
     document.body.appendChild(help);
 
