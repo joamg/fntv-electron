@@ -19,6 +19,11 @@ const FOCUS_ATTR = 'data-fntv-remote-focused';
 const CARD_SELECTOR = '.card-root, .continue-card-root, .library-card-root';
 // 首页「影视 ›」分区标题只是一个可点击的 DIV，没有链接或按钮语义，需要单独加入焦点候选。
 const SECTION_LINK_SELECTOR = 'div.flex.cursor-pointer.items-center.gap-1';
+// 收藏页/影视页的筛选、排序和布局是胶囊形 DIV；响应点击的是里面的文字节点。
+const TOOLBAR_PILL_SELECTOR = 'div.h-9.cursor-pointer.rounded-full';
+// 「筛选」展开的是页内面板，而不是 Semi 弹层；把展开后的面板当作作用域即可用方向键选择条件。
+const FILTER_PANEL_SELECTOR = 'div[class*="rounded-[12px]"][class*="shadow-md"]';
+const FILTER_OPTION_SELECTOR = 'div.cursor-pointer.px-3.text-sm.leading-sm';
 const OVERLAY_SELECTOR = [
     '.semi-modal-wrap',
     '.semi-modal',
@@ -41,6 +46,7 @@ const INTERACTIVE_SELECTOR = [
     '[role="checkbox"]',
     '[role="switch"]',
     SECTION_LINK_SELECTOR,
+    FILTER_OPTION_SELECTOR,
 ].join(',');
 
 let initialized = false;
@@ -122,6 +128,29 @@ function injectStyle(): void {
         [${FOCUS_ATTR}]:is(${SECTION_LINK_SELECTOR})::after {
             inset: -5px -9px;
             border-radius: 12px;
+        }
+        /* 收藏页 Tab 所在滚动容器从 y=90 裁切，画在 ::after 的圆角上沿会被切平。
+           Tab 的焦点框改由 createUi 中固定在视口层的 #fntv-remote-tab-focus 绘制，
+           这里禁用会被裁切的 ::after，并让那个框只围住文字、上下居中。 */
+        [${FOCUS_ATTR}][role="tab"]::after {
+            content: none;
+        }
+        #fntv-remote-tab-focus {
+            position: fixed;
+            z-index: 100000;
+            display: none;
+            box-sizing: border-box;
+            border: 3px solid #ffd166;
+            border-radius: 12px;
+            box-shadow: inset 0 0 0 2px rgba(66, 32, 0, .55), inset 0 0 16px rgba(255, 209, 102, .24);
+            pointer-events: none;
+        }
+        /* 筛选面板里的选项只有 18px 高，用更细的小焦点框，避免盖住文字。 */
+        [${FOCUS_ATTR}]:is(${FILTER_OPTION_SELECTOR})::after {
+            inset: -4px -5px;
+            border-radius: 9px;
+            border-width: 2px;
+            box-shadow: inset 0 0 0 1px rgba(66, 32, 0, .55), inset 0 0 12px rgba(255, 209, 102, .24);
         }
         #fntv-remote-help, #fntv-remote-hint {
             font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -302,6 +331,13 @@ function createUi(): void {
     status.setAttribute('aria-live', 'polite');
     status.setAttribute('aria-atomic', 'true');
     document.body.appendChild(status);
+
+    // Tab 的焦点框画在视口层，不受顶部滚动容器 y=90 的裁切影响。
+    const tabFocus = document.createElement('div');
+    tabFocus.id = 'fntv-remote-tab-focus';
+    tabFocus.setAttribute('data-fntv-remote-ui', '');
+    tabFocus.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(tabFocus);
 }
 
 function getOverlayRoots(): HTMLElement[] {
@@ -311,6 +347,13 @@ function getOverlayRoots(): HTMLElement[] {
         if (el.getAttribute('aria-hidden') === 'true') continue;
         if (!isRendered(el)) continue;
         roots.push(el);
+    }
+    // 「筛选」面板在页内展开，没有 dialog/menu 角色；识别它后才能把方向键限制在筛选项内。
+    for (const panel of Array.from(document.querySelectorAll<HTMLElement>(FILTER_PANEL_SELECTOR))) {
+        if (panel.closest('[data-fntv-remote-ui]') || panel.closest('#custom-titlebar')) continue;
+        if (!isRendered(panel) || roots.includes(panel)) continue;
+        if (!Array.from(panel.querySelectorAll('span')).some(span => collapseText(span.textContent) === '影视分类')) continue;
+        roots.push(panel);
     }
     return roots;
 }
@@ -393,6 +436,17 @@ function targetLabel(el: HTMLElement, surface: HTMLElement): string {
     return el.tagName === 'BUTTON' ? '按钮' : '链接';
 }
 
+/**
+ * 筛选 / 排序胶囊的点击处理器绑在文字节点上，直接点外层 DIV 不会打开。
+ * 返回真正响应 click 的文字节点，外层胶囊仍作为焦点框的 surface。
+ */
+function toolbarClickTarget(pill: HTMLElement): HTMLElement {
+    const label = collapseText(pill.innerText);
+    const leaf = Array.from(pill.querySelectorAll<HTMLElement>('div, span'))
+        .find(el => el.children.length === 0 && collapseText(el.textContent) === label);
+    return leaf || pill;
+}
+
 function baseTargetKey(el: HTMLElement): string {
     const href = el.getAttribute('href');
     if (href) return `href:${href}`;
@@ -453,6 +507,13 @@ function collectCandidates(): RemoteTarget[] {
         add(el, el);
     }
 
+    // 筛选 / 收藏时间 / 添加日期 / 布局：外框是不可聚焦的 DIV，将内部文字节点作为激活目标。
+    for (const pill of Array.from(document.querySelectorAll<HTMLElement>(TOOLBAR_PILL_SELECTOR))) {
+        if (!inScope(pill) || !isRendered(pill)) continue;
+        if (pill.closest(CARD_SELECTOR) || pill.closest('[data-fntv-remote-ui]')) continue;
+        add(toolbarClickTarget(pill), pill);
+    }
+
     return targets;
 }
 
@@ -484,12 +545,35 @@ function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
     return candidates[0];
 }
 
+function updateTabFocusRing(): void {
+    const ring = document.getElementById('fntv-remote-tab-focus');
+    if (!ring) return;
+    if (!engaged || !focusedSurface || !focusedSurface.isConnected || !focusedSurface.matches('[role="tab"]')) {
+        ring.style.display = 'none';
+        return;
+    }
+    const label = focusedSurface.firstElementChild instanceof HTMLElement
+        ? focusedSurface.firstElementChild
+        : focusedSurface;
+    const rect = label.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) {
+        ring.style.display = 'none';
+        return;
+    }
+    ring.style.display = 'block';
+    ring.style.left = `${rect.left - 8}px`;
+    ring.style.top = `${rect.top - 6}px`;
+    ring.style.width = `${rect.width + 16}px`;
+    ring.style.height = `${rect.height + 14}px`;
+}
+
 function clearRing(): void {
     if (focusedSurface) {
         focusedSurface.removeAttribute(FOCUS_ATTR);
         focusedSurface.style.removeProperty('--fntv-remote-ring-radius');
         focusedSurface = null;
     }
+    updateTabFocusRing();
 }
 
 function setCurrent(target: RemoteTarget): void {
@@ -510,6 +594,7 @@ function setCurrent(target: RemoteTarget): void {
     if (status) status.textContent = target.label;
 
     focusedSurface.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+    updateTabFocusRing();
 }
 
 function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
@@ -628,9 +713,9 @@ function setHelpOpen(open: boolean): void {
 }
 
 function findCloseButton(roots: HTMLElement[]): HTMLElement | null {
-    const closeWords = /^(关闭|取消|close|cancel)$/i;
+    const closeWords = /^(关闭|取消|close|cancel|收起)$/i;
     for (const root of roots) {
-        const controls = Array.from(root.querySelectorAll<HTMLElement>('button, [role="button"], a[aria-label]'));
+        const controls = Array.from(root.querySelectorAll<HTMLElement>('button, [role="button"], a[aria-label], [class~="cursor-pointer"]'));
         for (const control of controls) {
             if (!isRendered(control) || control.closest('[data-fntv-remote-ui]')) continue;
             const aria = collapseText(control.getAttribute('aria-label'));
@@ -639,6 +724,21 @@ function findCloseButton(roots: HTMLElement[]): HTMLElement | null {
             if (closeWords.test(aria) || closeWords.test(title) || closeWords.test(text)) return control;
             if (/close/i.test(control.className.toString())) return control;
         }
+    }
+    return null;
+}
+
+function findExpandedTrigger(): HTMLElement | null {
+    // 添加日期 / 收藏时间 / 布局 使用 Semi Dropdown。菜单打开后再次点击
+    // 原胶囊（实际监听 click 的文字叶子）可以收起；合成的 Escape 事件
+    // 对这些下拉菜单无效，所以优先使用同一个触发按钮来关闭。
+    const triggers = Array.from(document.querySelectorAll<HTMLElement>('[aria-haspopup="true"][aria-expanded="true"]'));
+    for (const trigger of triggers) {
+        if (!isRendered(trigger) || trigger.closest('[data-fntv-remote-ui]')) continue;
+        const pill = trigger.matches(TOOLBAR_PILL_SELECTOR)
+            ? trigger
+            : trigger.querySelector<HTMLElement>(TOOLBAR_PILL_SELECTOR);
+        if (pill) return toolbarClickTarget(pill);
     }
     return null;
 }
@@ -652,6 +752,14 @@ function closeOverlay(roots: HTMLElement[]): void {
         remoteActionAt = Date.now();
         closeButton.click();
         scheduleEnsure(120);
+        return;
+    }
+
+    const expandedTrigger = findExpandedTrigger();
+    if (expandedTrigger) {
+        remoteActionAt = Date.now();
+        expandedTrigger.click();
+        scheduleEnsure(180);
         return;
     }
 
@@ -730,6 +838,14 @@ function activateTarget(target: RemoteTarget): void {
     remoteActionAt = Date.now();
     activatedSidebarPath = target.sidebar ? pathFromHref(target.el.getAttribute('href')) : '';
     target.el.click();
+    // Semi Dropdown 用 portal 挂载并带过渡动画；它刚插入 DOM 时可能还没有可见尺寸，
+    // MutationObserver 的首轮检查会错过「弹层打开」。动画稳定后再探测一次，
+    // 让 Enter 打开菜单后焦点能自动进入第一项。
+    for (const delay of [120, 320]) {
+        window.setTimeout(() => {
+            if (engaged && getOverlayRoots().length > 0) scheduleEnsure(0);
+        }, delay);
+    }
 }
 
 function mapKey(event: KeyboardEvent): RemoteCommand | null {
@@ -861,7 +977,16 @@ function onDomMutation(): void {
     const overlayOpen = getOverlayRoots().length > 0;
     if (overlayOpen !== overlayWasOpen) {
         overlayWasOpen = overlayOpen;
-        if (engaged) scheduleEnsure(80);
+        if (engaged) {
+            if (!overlayOpen) {
+                // 在排序菜单里确认后，按钮文字可能改变（例如 添加日期 → 发行日期），
+                // 旧记忆键会失效；此时列表也常会异步刷新。列表就绪后优先回到内容卡片，
+                // 不要让焦点临时落到第一个侧栏链接上。
+                pendingContentFocus = true;
+                pendingContentFocusUntil = Date.now() + 1500;
+            }
+            scheduleEnsure(80);
+        }
         return;
     }
     if (engaged && (
@@ -890,6 +1015,8 @@ function initRemoteNavigation(): void {
 
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('scroll', updateTabFocusRing, true);
+    window.addEventListener('resize', updateTabFocusRing);
     new MutationObserver(onDomMutation).observe(document.body, { childList: true, subtree: true });
 }
 
