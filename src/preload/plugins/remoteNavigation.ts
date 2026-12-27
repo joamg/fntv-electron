@@ -11,9 +11,11 @@ interface RemoteTarget {
     key: string;
     label: string;
     overlay: boolean;
+    sidebar: boolean;
 }
 
-const FOCUS_CLASS = 'fntv-remote-focused';
+// React 重新渲染侧栏激活项时会覆盖 className，所以焦点标记用 data 属性而不是 class。
+const FOCUS_ATTR = 'data-fntv-remote-focused';
 const CARD_SELECTOR = '.card-root, .continue-card-root, .library-card-root';
 // 首页「影视 ›」分区标题只是一个可点击的 DIV，没有链接或按钮语义，需要单独加入焦点候选。
 const SECTION_LINK_SELECTOR = 'div.flex.cursor-pointer.items-center.gap-1';
@@ -55,6 +57,7 @@ let hintShown = false;
 let ignoreProgrammaticEscape = false;
 let pendingContentFocus = false;
 let pendingContentFocusUntil = 0;
+let activatedSidebarPath = '';
 const lastFocusByPath = new Map<string, string>();
 
 function collapseText(value: string | null | undefined): string {
@@ -65,12 +68,26 @@ function pageKey(): string {
     return `${location.pathname}${location.search}`;
 }
 
+function pathFromHref(href: string | null): string {
+    if (!href) return '';
+    try {
+        const url = new URL(href, location.href);
+        return `${url.pathname}${url.search}`;
+    } catch {
+        return '';
+    }
+}
+
+function isSidebarLink(el: HTMLElement): boolean {
+    return el.matches('a[href]') && el.closest('div[class~="w-[260px]"]') !== null;
+}
+
 function injectStyle(): void {
     if (document.getElementById('fntv-remote-style')) return;
     const style = document.createElement('style');
     style.id = 'fntv-remote-style';
     style.textContent = `
-        .${FOCUS_CLASS} {
+        [${FOCUS_ATTR}] {
             position: relative !important;
             z-index: 50 !important;
             outline: none !important;
@@ -79,7 +96,7 @@ function injectStyle(): void {
         }
         /* 横向卡片栏会裁掉向外伸出的 outline；把琥珀金焦点框画在元素内部的最上层，圆角由脚本跟随元素形状设置。
            蓝色已经用于「继续播放」等主操作，焦点改用暖金色并加深色内描边，避免两种状态混在一起。 */
-        .${FOCUS_CLASS}::after {
+        [${FOCUS_ATTR}]::after {
             content: "";
             position: absolute;
             inset: 0;
@@ -91,7 +108,7 @@ function injectStyle(): void {
             pointer-events: none;
         }
         /* 卡片底部是片名/年份文字；焦点框向下探出 8px，不盖住文字，也给横向海报栏补足裁剪空间。 */
-        .${FOCUS_CLASS}:is(.card-root, .continue-card-root)::after {
+        [${FOCUS_ATTR}]:is(.card-root, .continue-card-root)::after {
             bottom: -8px;
         }
         .ms-container[class~="!overflow-x-scroll"] {
@@ -102,7 +119,7 @@ function injectStyle(): void {
             scroll-padding-bottom: 20px !important;
         }
         /* “影视 ›”这类分区标题只有 24px 高，内描边会压住文字；把边框向外扩一点留出呼吸空间。 */
-        .${FOCUS_CLASS}:is(${SECTION_LINK_SELECTOR})::after {
+        [${FOCUS_ATTR}]:is(${SECTION_LINK_SELECTOR})::after {
             inset: -5px -9px;
             border-radius: 12px;
         }
@@ -407,6 +424,7 @@ function collectCandidates(): RemoteTarget[] {
             key: count === 0 ? base : `${base}#${count}`,
             label: targetLabel(el, surface),
             overlay,
+            sidebar: isSidebarLink(el),
         });
     };
 
@@ -468,19 +486,19 @@ function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
 
 function clearRing(): void {
     if (focusedSurface) {
-        focusedSurface.classList.remove(FOCUS_CLASS);
+        focusedSurface.removeAttribute(FOCUS_ATTR);
         focusedSurface.style.removeProperty('--fntv-remote-ring-radius');
         focusedSurface = null;
     }
 }
 
 function setCurrent(target: RemoteTarget): void {
-    if (focusedSurface && focusedSurface !== target.surface) focusedSurface.classList.remove(FOCUS_CLASS);
+    if (focusedSurface && focusedSurface !== target.surface) focusedSurface.removeAttribute(FOCUS_ATTR);
     focusedSurface = target.surface;
     current = target;
     const radius = Number.parseFloat(window.getComputedStyle(focusedSurface).borderTopLeftRadius) || 0;
     focusedSurface.style.setProperty('--fntv-remote-ring-radius', `${Math.max(radius, 8)}px`);
-    if (engaged) focusedSurface.classList.add(FOCUS_CLASS);
+    if (engaged) focusedSurface.setAttribute(FOCUS_ATTR, '');
     // 新页面内容还没加载完时，先临时落到侧栏的焦点不记入当前路由，
     // 否则 pickDefault 会一直命中这个临时焦点，等不到真正的海报 / 播放按钮。
     const waitingForContent = pendingContentFocus
@@ -665,6 +683,7 @@ function closeOverlay(roots: HTMLElement[]): void {
 }
 
 function handleBack(): void {
+    activatedSidebarPath = '';
     const roots = getOverlayRoots();
     if (roots.length > 0) {
         closeOverlay(roots);
@@ -682,6 +701,7 @@ function handleBack(): void {
 }
 
 function handleHome(): void {
+    activatedSidebarPath = '';
     const roots = getOverlayRoots();
     if (roots.length > 0) {
         closeOverlay(roots);
@@ -708,6 +728,7 @@ function handleHome(): void {
 
 function activateTarget(target: RemoteTarget): void {
     remoteActionAt = Date.now();
+    activatedSidebarPath = target.sidebar ? pathFromHref(target.el.getAttribute('href')) : '';
     target.el.click();
 }
 
@@ -809,8 +830,24 @@ function scheduleEnsure(delay = 60): void {
 function onDomMutation(): void {
     const path = pageKey();
     if (path !== lastPath) {
+        const previous = current;
+        const keepSidebarFocus = activatedSidebarPath === path
+            && !!previous
+            && previous.sidebar
+            && pathFromHref(previous.el.getAttribute('href')) === path;
+        activatedSidebarPath = '';
         const navigatedByRemote = Date.now() - remoteActionAt < 3000;
         lastPath = path;
+        if (keepSidebarFocus) {
+            // 侧栏 tab 是通过遥控器确认键切换的：保留当前 tab 的焦点和焦点框，
+            // 不再等页面内容加载后把焦点自动移走。
+            pendingContentFocus = false;
+            pendingContentFocusUntil = 0;
+            if (navigatedByRemote) engaged = true;
+            overlayWasOpen = getOverlayRoots().length > 0;
+            scheduleEnsure(80);
+            return;
+        }
         current = null;
         clearRing();
         pendingContentFocus = true;
@@ -839,6 +876,7 @@ function onDomMutation(): void {
 
 function onPointerDown(): void {
     engaged = false;
+    activatedSidebarPath = '';
     clearRing();
 }
 
