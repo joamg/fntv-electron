@@ -14,7 +14,9 @@ interface RemoteTarget {
 }
 
 const FOCUS_CLASS = 'fntv-remote-focused';
-const CARD_SELECTOR = '.card-root, .continue-card-root';
+const CARD_SELECTOR = '.card-root, .continue-card-root, .library-card-root';
+// 首页「影视 ›」分区标题只是一个可点击的 DIV，没有链接或按钮语义，需要单独加入焦点候选。
+const SECTION_LINK_SELECTOR = 'div.flex.cursor-pointer.items-center.gap-1';
 const OVERLAY_SELECTOR = [
     '.semi-modal-wrap',
     '.semi-modal',
@@ -36,6 +38,7 @@ const INTERACTIVE_SELECTOR = [
     '[role="tab"]',
     '[role="checkbox"]',
     '[role="switch"]',
+    SECTION_LINK_SELECTOR,
 ].join(',');
 
 let initialized = false;
@@ -74,17 +77,22 @@ function injectStyle(): void {
             box-shadow: none !important;
             scroll-margin: 72px 64px 48px 64px;
         }
-        /* 横向卡片栏会裁掉向外伸出的 outline；把淡蓝焦点框画在元素内部的最上层。 */
+        /* 横向卡片栏会裁掉向外伸出的 outline；把天蓝焦点框画在元素内部的最上层，圆角由脚本跟随元素形状设置。 */
         .${FOCUS_CLASS}::after {
             content: "";
             position: absolute;
             inset: 0;
             z-index: 9999;
             box-sizing: border-box;
-            border: 4px solid #8fd8ff;
-            border-radius: inherit;
-            box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .35), inset 0 0 20px rgba(125, 211, 252, .36);
+            border: 4px solid #38bdf8;
+            border-radius: var(--fntv-remote-ring-radius, 14px);
+            box-shadow: inset 0 0 0 1px rgba(12, 74, 110, .38), inset 0 0 20px rgba(56, 189, 248, .28);
             pointer-events: none;
+        }
+        /* “影视 ›”这类分区标题只有 24px 高，内描边会压住文字；把边框向外扩一点留出呼吸空间。 */
+        .${FOCUS_CLASS}:is(${SECTION_LINK_SELECTOR})::after {
+            inset: -5px -9px;
+            border-radius: 12px;
         }
         #fntv-remote-help, #fntv-remote-hint {
             font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -397,7 +405,11 @@ function collectCandidates(): RemoteTarget[] {
             const rect = anchor.getBoundingClientRect();
             return rect.width >= 2 && rect.height >= 2;
         });
-        if (anchors.length === 0) continue;
+        if (anchors.length === 0) {
+            // 首页顶部的「媒体库」大卡不是链接，整卡只有 click 处理器。
+            if (card.matches('.library-card-root')) add(card, card);
+            continue;
+        }
         const anchor = anchors.find(item => collapseText(item.innerText).length > 0) || anchors[0];
         add(anchor, card);
     }
@@ -445,6 +457,7 @@ function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
 function clearRing(): void {
     if (focusedSurface) {
         focusedSurface.classList.remove(FOCUS_CLASS);
+        focusedSurface.style.removeProperty('--fntv-remote-ring-radius');
         focusedSurface = null;
     }
 }
@@ -453,8 +466,15 @@ function setCurrent(target: RemoteTarget): void {
     if (focusedSurface && focusedSurface !== target.surface) focusedSurface.classList.remove(FOCUS_CLASS);
     focusedSurface = target.surface;
     current = target;
+    const radius = Number.parseFloat(window.getComputedStyle(focusedSurface).borderTopLeftRadius) || 0;
+    focusedSurface.style.setProperty('--fntv-remote-ring-radius', `${Math.max(radius, 14)}px`);
     if (engaged) focusedSurface.classList.add(FOCUS_CLASS);
-    if (!target.overlay) lastFocusByPath.set(pageKey(), target.key);
+    // 新页面内容还没加载完时，先临时落到侧栏的焦点不记入当前路由，
+    // 否则 pickDefault 会一直命中这个临时焦点，等不到真正的海报 / 播放按钮。
+    const waitingForContent = pendingContentFocus
+        && Date.now() < pendingContentFocusUntil
+        && !isContentTarget(target);
+    if (!target.overlay && !waitingForContent) lastFocusByPath.set(pageKey(), target.key);
 
     const status = document.getElementById('fntv-remote-status');
     if (status) status.textContent = target.label;
