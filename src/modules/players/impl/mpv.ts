@@ -16,6 +16,44 @@ import { PlayerFactory } from '../factory';
 import log from '../../logger';
 import NodeMpv, { TimePosition } from 'node-mpv-2';
 
+const REMOTE_OK_SCRIPT_PATH = path.join(os.tmpdir(), 'fntv-mpv-remote-ok.lua');
+const REMOTE_OK_SCRIPT = `
+-- 小米遥控器 OK 键：单击暂停 / 继续，350ms 内双击切换全屏。
+-- 延迟单击是为了区分双击，避免切换全屏时顺带暂停。
+local mp = require 'mp'
+local DOUBLE_PRESS_INTERVAL = 0.35
+local pending_single = nil
+local last_press_at = nil
+
+local function cancel_single()
+    if pending_single then
+        pending_single:kill()
+        pending_single = nil
+    end
+end
+
+local function on_ok()
+    local now = mp.get_time()
+    if last_press_at and now - last_press_at <= DOUBLE_PRESS_INTERVAL then
+        cancel_single()
+        last_press_at = nil
+        mp.command('cycle fullscreen')
+        return
+    end
+
+    cancel_single()
+    last_press_at = now
+    pending_single = mp.add_timeout(DOUBLE_PRESS_INTERVAL, function()
+        pending_single = nil
+        last_press_at = nil
+        mp.command('cycle pause')
+    end)
+end
+
+mp.add_forced_key_binding('ENTER', 'fntv-remote-ok', on_ok)
+mp.add_forced_key_binding('KP_ENTER', 'fntv-remote-kp-ok', on_ok)
+`;
+
 export class MpvPlayer extends BasePlayer {
     private mpvInstance: NodeMpv | null = null;
     // 节流调用
@@ -51,6 +89,11 @@ export class MpvPlayer extends BasePlayer {
                 ...this.config.extraArgs,
                 ...args || []
             );
+
+            if (process.platform === 'darwin') {
+                await fs.promises.writeFile(REMOTE_OK_SCRIPT_PATH, REMOTE_OK_SCRIPT, 'utf-8');
+                mpvArgs.push(`--script=${REMOTE_OK_SCRIPT_PATH}`);
+            }
 
             let mpvOptions = {
                 debug: this.config.debug,
@@ -95,7 +138,6 @@ export class MpvPlayer extends BasePlayer {
         if (!this.mpvInstance || process.platform !== 'darwin') return;
 
         const bindings: Array<[string, string]> = [
-            ['ENTER', 'cycle pause'],
             ['LEFT', 'seek -10'],
             ['RIGHT', 'seek 10'],
             ['UP', 'add volume 5'],

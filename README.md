@@ -38,7 +38,7 @@
 | 遥控器按键 | 海报墙 / 详情页 | 播放中（MPV） |
 | --- | --- | --- |
 | 方向键 | 移动焦点（海报、侧栏、按钮、弹窗） | 上下：音量 ±5；左右：快退 / 快进 10 秒 |
-| OK / 确定 | 进入详情、执行按钮 | 暂停 / 继续 |
+| OK / 确定 | 进入详情、执行按钮 | 单击暂停 / 继续；双击切换全屏 |
 | 返回 | 返回上一层、关闭弹窗、退出搜索框 | 退出播放 |
 | 主页 / TV | 回到首页并选中海报 | 无 |
 | 菜单 | 显示 / 隐藏按键说明 | 无 |
@@ -48,7 +48,7 @@
 ### 适配说明
 
 - 页面按键映射在 `src/preload/plugins/remoteNavigation.ts` 的 `mapKey()`。
-- 播放器按键绑定在 `src/modules/players/impl/mpv.ts` 的 `setupRemoteKeybindings()`。
+- 播放器按键绑定在 `src/modules/players/impl/mpv.ts` 的 `setupRemoteKeybindings()`；播放器内的 OK 键由同文件写入临时目录的 mpv Lua 脚本处理（350ms 内连按两次切换全屏，单击暂停 / 继续）。
 - 遥控器必须在系统里被识别为键盘；若开机后在窗口里按键没有反应，请先在「系统设置 → 蓝牙」确认遥控器已连接。
 - 遥控器各型号的返回键/语音键在 macOS 上可能略有不同，可按实际 `KeyboardEvent.key` 调整 `mapKey()`。
 

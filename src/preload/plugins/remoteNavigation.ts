@@ -309,7 +309,7 @@ function createUi(): void {
         <div class="fntv-remote-row"><span class="fntv-remote-key">菜单 / 语音</span><span class="fntv-remote-desc">显示或隐藏本说明</span></div>
         <div class="fntv-remote-divider"></div>
         <div class="fntv-remote-section">播放中（MPV）</div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">OK</span><span class="fntv-remote-desc">暂停 / 继续播放</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">OK</span><span class="fntv-remote-desc">单击暂停 · 双击切换全屏</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">左右</span><span class="fntv-remote-desc">快退 / 快进 10 秒</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">上下</span><span class="fntv-remote-desc">减小 / 增大音量</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">退出播放</span></div>
