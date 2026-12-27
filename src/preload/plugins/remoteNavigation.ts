@@ -782,7 +782,12 @@ function onDomMutation(): void {
         if (engaged) scheduleEnsure(80);
         return;
     }
-    if (engaged && (!current || !current.surface.isConnected || !isRendered(current.surface))) {
+    if (engaged && (
+        !current
+        || !current.surface.isConnected
+        || !isRendered(current.surface)
+        || (pendingContentFocus && Date.now() < pendingContentFocusUntil)
+    )) {
         scheduleEnsure(80);
     }
 }
