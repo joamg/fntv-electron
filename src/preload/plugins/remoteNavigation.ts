@@ -24,6 +24,14 @@ const TOOLBAR_PILL_SELECTOR = 'div.h-9.cursor-pointer.rounded-full';
 // 「筛选」展开的是页内面板，而不是 Semi 弹层；把展开后的面板当作作用域即可用方向键选择条件。
 const FILTER_PANEL_SELECTOR = 'div[class*="rounded-[12px]"][class*="shadow-md"]';
 const FILTER_OPTION_SELECTOR = 'div.cursor-pointer.px-3.text-sm.leading-sm';
+// 详情页的喜欢 / 已观看是没有 button 语义的圆形按钮；字幕是 hover 弹层；音频名有时只是纯文本。
+const DETAIL_ACTION_SELECTOR = 'div[class~="size-[54px]"][class~="cursor-pointer"][title]';
+const SUBTITLE_TRIGGER_SELECTOR = 'div.cursor-pointer.relative[class*="after:absolute"]';
+const AUDIO_LABEL_SELECTOR = 'div.flex.items-center.gap-5 > div:last-child > div';
+// 演职人员的链接只有 90px 宽，焦点框要框住包含姓名和角色的整张 120px 卡片。
+const CAST_CARD_SELECTOR = 'div[class*="w-[120px]"][class*="h-[145px]"]';
+// 字幕选择是 hover 触发的页内弹层，不是 Semi Dropdown。
+const HOVER_POPOVER_SELECTOR = 'div.cursor-default.fixed';
 const OVERLAY_SELECTOR = [
     '.semi-modal-wrap',
     '.semi-modal',
@@ -32,6 +40,7 @@ const OVERLAY_SELECTOR = [
     '.semi-sidesheet-inner',
     '.semi-popover',
     '.semi-dropdown',
+    HOVER_POPOVER_SELECTOR,
     '[role="dialog"]',
     '[role="menu"]',
     '[role="listbox"]',
@@ -47,6 +56,9 @@ const INTERACTIVE_SELECTOR = [
     '[role="switch"]',
     SECTION_LINK_SELECTOR,
     FILTER_OPTION_SELECTOR,
+    DETAIL_ACTION_SELECTOR,
+    SUBTITLE_TRIGGER_SELECTOR,
+    AUDIO_LABEL_SELECTOR,
 ].join(',');
 
 let initialized = false;
@@ -151,6 +163,16 @@ function injectStyle(): void {
             border-radius: 9px;
             border-width: 2px;
             box-shadow: inset 0 0 0 1px rgba(66, 32, 0, .55), inset 0 0 12px rgba(255, 209, 102, .24);
+        }
+        /* 字幕 / 音频这类只有 20px 高的小文字，把焦点框向外扩，避免压住文字。 */
+        [${FOCUS_ATTR}]:is(${SUBTITLE_TRIGGER_SELECTOR}, ${AUDIO_LABEL_SELECTOR})::after {
+            inset: -4px -7px;
+            border-radius: 10px;
+            border-width: 3px;
+        }
+        /* 演职人员卡由视口层的 #fntv-remote-tab-focus 画在外侧，不覆盖头像与姓名。 */
+        [${FOCUS_ATTR}]:is(${CAST_CARD_SELECTOR})::after {
+            content: none;
         }
         #fntv-remote-help, #fntv-remote-hint {
             font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -498,6 +520,14 @@ function collectCandidates(): RemoteTarget[] {
         add(anchor, card);
     }
 
+    // 演职人员卡片的链接只包住 90px 的头像，整张卡是 120x145；
+    // 用整张卡作为焦点表面，焦点框才能同时包住头像、姓名和角色。
+    for (const card of Array.from(document.querySelectorAll<HTMLElement>(CAST_CARD_SELECTOR))) {
+        if (!inScope(card) || !isRendered(card)) continue;
+        const anchor = card.querySelector<HTMLElement>('a[href]');
+        if (anchor && isRendered(anchor)) add(anchor, card);
+    }
+
     // 其它按钮、链接（侧栏、详情页操作、筛选器、弹窗里的控件等）。
     for (const el of Array.from(document.querySelectorAll<HTMLElement>(INTERACTIVE_SELECTOR))) {
         if (!inScope(el) || !isUsable(el)) continue;
@@ -548,11 +578,13 @@ function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
 function updateTabFocusRing(): void {
     const ring = document.getElementById('fntv-remote-tab-focus');
     if (!ring) return;
-    if (!engaged || !focusedSurface || !focusedSurface.isConnected || !focusedSurface.matches('[role="tab"]')) {
+    const tab = !!focusedSurface && focusedSurface.matches('[role="tab"]');
+    const castCard = !!focusedSurface && focusedSurface.matches(CAST_CARD_SELECTOR);
+    if (!engaged || !focusedSurface || !focusedSurface.isConnected || (!tab && !castCard)) {
         ring.style.display = 'none';
         return;
     }
-    const label = focusedSurface.firstElementChild instanceof HTMLElement
+    const label = tab && focusedSurface.firstElementChild instanceof HTMLElement
         ? focusedSurface.firstElementChild
         : focusedSurface;
     const rect = label.getBoundingClientRect();
@@ -561,10 +593,17 @@ function updateTabFocusRing(): void {
         return;
     }
     ring.style.display = 'block';
-    ring.style.left = `${rect.left - 8}px`;
-    ring.style.top = `${rect.top - 6}px`;
-    ring.style.width = `${rect.width + 16}px`;
-    ring.style.height = `${rect.height + 14}px`;
+    if (tab) {
+        ring.style.left = `${rect.left - 8}px`;
+        ring.style.top = `${rect.top - 6}px`;
+        ring.style.width = `${rect.width + 16}px`;
+        ring.style.height = `${rect.height + 14}px`;
+    } else {
+        ring.style.left = `${rect.left - 4}px`;
+        ring.style.top = `${rect.top - 4}px`;
+        ring.style.width = `${rect.width + 8}px`;
+        ring.style.height = `${rect.height + 8}px`;
+    }
 }
 
 function clearRing(): void {
@@ -763,6 +802,27 @@ function closeOverlay(roots: HTMLElement[]): void {
         return;
     }
 
+    // 字幕弹层由 hover 打开，不是 Semi Dropdown，Escape 也关不掉。
+    if (roots.some(root => root.matches(HOVER_POPOVER_SELECTOR))) {
+        const trigger = Array.from(document.querySelectorAll<HTMLElement>(SUBTITLE_TRIGGER_SELECTOR))
+            .find(isRendered);
+        if (trigger) {
+            remoteActionAt = Date.now();
+            trigger.dispatchEvent(new MouseEvent('mouseout', {
+                bubbles: true,
+                cancelable: true,
+                relatedTarget: document.body,
+            }));
+            trigger.dispatchEvent(new MouseEvent('mouseleave', {
+                bubbles: false,
+                cancelable: true,
+                relatedTarget: document.body,
+            }));
+            scheduleEnsure(180);
+            return;
+        }
+    }
+
     // 大多数 Semi UI 弹窗监听 Escape；派发一个键盘事件让应用自己关闭它。
     const target = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
     ignoreProgrammaticEscape = true;
@@ -837,7 +897,21 @@ function handleHome(): void {
 function activateTarget(target: RemoteTarget): void {
     remoteActionAt = Date.now();
     activatedSidebarPath = target.sidebar ? pathFromHref(target.el.getAttribute('href')) : '';
-    target.el.click();
+    if (target.el.matches(SUBTITLE_TRIGGER_SELECTOR)) {
+        // 字幕 / 音频弹层由父级的 onMouseEnter 打开；单纯的 click 不会触发它。
+        target.el.dispatchEvent(new MouseEvent('mouseover', {
+            bubbles: true,
+            cancelable: true,
+            relatedTarget: document.body,
+        }));
+        target.el.dispatchEvent(new MouseEvent('mouseenter', {
+            bubbles: false,
+            cancelable: true,
+            relatedTarget: document.body,
+        }));
+    } else {
+        target.el.click();
+    }
     // Semi Dropdown 用 portal 挂载并带过渡动画；它刚插入 DOM 时可能还没有可见尺寸，
     // MutationObserver 的首轮检查会错过「弹层打开」。动画稳定后再探测一次，
     // 让 Enter 打开菜单后焦点能自动进入第一项。
