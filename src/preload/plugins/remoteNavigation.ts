@@ -77,17 +77,29 @@ function injectStyle(): void {
             box-shadow: none !important;
             scroll-margin: 72px 64px 48px 64px;
         }
-        /* 横向卡片栏会裁掉向外伸出的 outline；把天蓝焦点框画在元素内部的最上层，圆角由脚本跟随元素形状设置。 */
+        /* 横向卡片栏会裁掉向外伸出的 outline；把琥珀金焦点框画在元素内部的最上层，圆角由脚本跟随元素形状设置。
+           蓝色已经用于「继续播放」等主操作，焦点改用暖金色并加深色内描边，避免两种状态混在一起。 */
         .${FOCUS_CLASS}::after {
             content: "";
             position: absolute;
             inset: 0;
             z-index: 9999;
             box-sizing: border-box;
-            border: 4px solid #38bdf8;
+            border: 4px solid #ffd166;
             border-radius: var(--fntv-remote-ring-radius, 14px);
-            box-shadow: inset 0 0 0 1px rgba(12, 74, 110, .38), inset 0 0 20px rgba(56, 189, 248, .28);
+            box-shadow: inset 0 0 0 2px rgba(66, 32, 0, .55), inset 0 0 20px rgba(255, 209, 102, .28);
             pointer-events: none;
+        }
+        /* 卡片底部是片名/年份文字；焦点框向下探出 8px，不盖住文字，也给横向海报栏补足裁剪空间。 */
+        .${FOCUS_CLASS}:is(.card-root, .continue-card-root, .library-card-root)::after {
+            bottom: -8px;
+        }
+        .ms-container[class~="!overflow-x-scroll"] {
+            padding-bottom: 12px !important;
+            margin-bottom: -12px !important;
+        }
+        .trim-ui__scrollbar--list-specific {
+            scroll-padding-bottom: 20px !important;
         }
         /* “影视 ›”这类分区标题只有 24px 高，内描边会压住文字；把边框向外扩一点留出呼吸空间。 */
         .${FOCUS_CLASS}:is(${SECTION_LINK_SELECTOR})::after {
