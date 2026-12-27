@@ -52,3 +52,15 @@ test('update checker defaults to the fork repository owner', () => {
     assert.match(code, /constructor\(owner\s*=\s*'joamg',\s*repo\s*=\s*'fntv-electron'/);
     assert.match(code, /function getInstance\(owner\s*=\s*'joamg',\s*repo\s*=\s*'fntv-electron'/);
 });
+
+test('detail pages wait for and prioritize series play / first-episode buttons over posters', () => {
+    const code = fs.readFileSync(
+        path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
+        'utf8',
+    );
+    assert.match(code, /function isDetailPage\(\)/);
+    assert.match(code, /function findPrimaryPlayTarget\(/);
+    assert.match(code, /PRIMARY_PLAY_LABEL_RE/);
+    assert.match(code, /FIRST_EPISODE_LABEL_RE/);
+    assert.match(code, /function moveFocus\(direction\)[\s\S]{0,120}pendingContentFocus\s*=\s*false/);
+});

@@ -553,10 +553,47 @@ function collectCandidates(): RemoteTarget[] {
     return targets;
 }
 
+const DETAIL_ROUTE_RE = /\/(?:movie|tv|season|series|episode|detail|video|other|item)\/[^/]+/i;
+const PRIMARY_PLAY_LABEL_RE = /^(?:立即|继续|重新)?播放(?:\s*(?:第\s*\d+\s*集|S\d+\s*E\d+|全部))?$|^继续观看(?:\s*第\s*\d+\s*集)?$|^继续第\s*\d+\s*集$|^下一集$/i;
+const PRIMARY_SEMI_PLAY_RE = /播放|继续|下一集|观看|第\s*\d+\s*集|S\d+\s*E\d+/i;
+const FIRST_EPISODE_LABEL_RE = /^第\s*0*1\s*集$/;
+
+function isDetailPage(): boolean {
+    return DETAIL_ROUTE_RE.test(location.pathname) || DETAIL_ROUTE_RE.test(location.hash);
+}
+
+function isPrimaryPlayTarget(target: RemoteTarget): boolean {
+    if (target.sidebar || target.surface.matches(CARD_SELECTOR)) return false;
+    if (target.surface.matches('button[data-mpv-detail-intercepted="true"]')) return true;
+    if (target.el.matches('button.semi-button-primary') && PRIMARY_SEMI_PLAY_RE.test(target.label)) return true;
+    if (target.el.matches('button, [role="button"], a[href]') && PRIMARY_PLAY_LABEL_RE.test(target.label)) return true;
+    return false;
+}
+
+function findPrimaryPlayTarget(candidates: RemoteTarget[]): RemoteTarget | null {
+    const intercepted = candidates.find(item => !item.sidebar && item.surface.matches('button[data-mpv-detail-intercepted="true"]'));
+    if (intercepted) return intercepted;
+
+    const semiPrimary = candidates.find(item => !item.sidebar
+        && !item.surface.matches(CARD_SELECTOR)
+        && item.el.matches('button.semi-button-primary')
+        && PRIMARY_SEMI_PLAY_RE.test(item.label));
+    if (semiPrimary) return semiPrimary;
+
+    const playControl = candidates.find(item => !item.sidebar
+        && !item.surface.matches(CARD_SELECTOR)
+        && item.el.matches('button, [role="button"], a[href]')
+        && PRIMARY_PLAY_LABEL_RE.test(item.label));
+    if (playControl) return playControl;
+
+    return candidates.find(item => !item.sidebar
+        && !item.surface.matches(CARD_SELECTOR)
+        && item.el.matches('button, [role="button"]')
+        && FIRST_EPISODE_LABEL_RE.test(item.label)) || null;
+}
+
 function isContentTarget(target: RemoteTarget): boolean {
-    return target.surface.matches(CARD_SELECTOR)
-        || target.surface.matches('button[data-mpv-detail-intercepted="true"]')
-        || (target.el.matches('button.semi-button-primary') && /播放|继续|下一集/.test(target.label));
+    return target.surface.matches(CARD_SELECTOR) || isPrimaryPlayTarget(target);
 }
 
 function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
@@ -564,12 +601,9 @@ function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
     // 弹窗 / 弹出菜单打开时，优先在弹窗内部操作。
     if (candidates[0].overlay) return candidates[0];
 
-    // 详情页的播放按钮是主操作，必须比页内记忆优先。
-    // 否则再次从海报进入同一个详情页时，会恢复上次停留的喜欢 / 字幕等控件。
-    const primary = candidates.find(item => {
-        if (item.surface.matches('button[data-mpv-detail-intercepted="true"]')) return true;
-        return item.el.matches('button.semi-button-primary') && /播放|继续|下一集/.test(item.label);
-    });
+    // 详情页的播放按钮（含剧集「播放第1集」等）是主操作，必须比页内记忆和海报卡片优先。
+    // 否则从海报进入剧集或再次进入详情页时，会落到海报或上次停留的喜欢 / 字幕等控件。
+    const primary = findPrimaryPlayTarget(candidates);
     if (primary) return primary;
 
     const remembered = lastFocusByPath.get(pageKey());
@@ -645,11 +679,11 @@ function setCurrent(target: RemoteTarget): void {
     const radius = Number.parseFloat(window.getComputedStyle(focusedSurface).borderTopLeftRadius) || 0;
     focusedSurface.style.setProperty('--fntv-remote-ring-radius', `${Math.max(radius, 8)}px`);
     if (engaged) focusedSurface.setAttribute(FOCUS_ATTR, '');
-    // 新页面内容还没加载完时，先临时落到侧栏的焦点不记入当前路由，
+    // 新页面内容还没加载完时，先临时落到侧栏（或详情页主播放按钮尚未挂载时的海报）的焦点不记入当前路由，
     // 否则 pickDefault 会一直命中这个临时焦点，等不到真正的海报 / 播放按钮。
     const waitingForContent = pendingContentFocus
         && Date.now() < pendingContentFocusUntil
-        && !isContentTarget(target);
+        && (isDetailPage() ? !isPrimaryPlayTarget(target) : !isContentTarget(target));
     if (!target.overlay && !waitingForContent) lastFocusByPath.set(pageKey(), target.key);
 
     const status = document.getElementById('fntv-remote-status');
@@ -667,13 +701,23 @@ function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
             || null;
     }
     if (!target) target = pickDefault(candidates);
-    // 路由切换后，页面内容（海报/播放按钮）可能晚于侧栏加载；等内容出现再自动把焦点移到内容区。
+    // 路由切换后，页面内容（海报/播放按钮）可能晚于侧栏加载；
+    // 详情页（含剧集）优先等待主播放按钮出现，不要被先渲染出的海报卡片提前锁住焦点。
     if (pendingContentFocus && Date.now() < pendingContentFocusUntil && engaged && candidates.length > 0 && !candidates[0].overlay) {
         const preferred = pickDefault(candidates);
-        if (preferred && isContentTarget(preferred) && (!target || !isContentTarget(target))) {
+        const detail = isDetailPage();
+        const preferredIsPrimary = !!preferred && isPrimaryPlayTarget(preferred);
+        const targetIsPrimary = !!target && isPrimaryPlayTarget(target);
+        if (preferred && (
+            (preferredIsPrimary && !targetIsPrimary)
+            || (!detail && isContentTarget(preferred) && (!target || !isContentTarget(target)))
+        )) {
             target = preferred;
         }
-        if (preferred && isContentTarget(preferred)) pendingContentFocus = false;
+        const settled = detail
+            ? preferredIsPrimary
+            : (!!preferred && isContentTarget(preferred));
+        if (settled) pendingContentFocus = false;
     }
     if (!target) {
         current = null;
@@ -742,6 +786,8 @@ function pickInDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[]
 }
 
 function moveFocus(direction: Direction): void {
+    pendingContentFocus = false;
+    pendingContentFocusUntil = 0;
     const candidates = collectCandidates();
     const target = ensureCurrent(candidates);
     if (!target) return;
