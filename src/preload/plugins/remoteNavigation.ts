@@ -558,17 +558,19 @@ function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
     // 弹窗 / 弹出菜单打开时，优先在弹窗内部操作。
     if (candidates[0].overlay) return candidates[0];
 
-    const remembered = lastFocusByPath.get(pageKey());
-    if (remembered) {
-        const match = candidates.find(item => item.key === remembered);
-        if (match) return match;
-    }
-
+    // 详情页的播放按钮是主操作，必须比页内记忆优先。
+    // 否则再次从海报进入同一个详情页时，会恢复上次停留的喜欢 / 字幕等控件。
     const primary = candidates.find(item => {
         if (item.surface.matches('button[data-mpv-detail-intercepted="true"]')) return true;
         return item.el.matches('button.semi-button-primary') && /播放|继续|下一集/.test(item.label);
     });
     if (primary) return primary;
+
+    const remembered = lastFocusByPath.get(pageKey());
+    if (remembered) {
+        const match = candidates.find(item => item.key === remembered);
+        if (match) return match;
+    }
 
     const card = candidates.find(item => item.surface.matches(CARD_SELECTOR));
     if (card) return card;
