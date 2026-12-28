@@ -39,6 +39,32 @@ test('mpv remote script uses unique temp path, cleans up, and guards duplicate e
     assert.match(code, /add_forced_key_binding\('F5',\s*'fntv-remote-toggle-ui'/);
     assert.match(code, /disable_playback_bindings\(\)/);
     assert.match(code, /enable_playback_bindings\(\)/);
+    assert.doesNotMatch(code, /table\.concat\(\{[\s\S]*?\},\s*'\r?\n'\)/);
+
+    const Module = require('node:module');
+    const origLoad = Module._load;
+    let remoteScript;
+    Module._load = function (request, parent, isMain) {
+        if (request === 'electron') {
+            return { app: { isPackaged: false, getPath: () => '/tmp', getAppPath: () => '/tmp' } };
+        }
+        return origLoad.apply(this, arguments);
+    };
+    try {
+        const modPath = path.join(root, 'dest', 'modules', 'players', 'impl', 'mpv.js');
+        delete require.cache[require.resolve(modPath)];
+        remoteScript = require(modPath).REMOTE_CONTROL_SCRIPT;
+    } finally {
+        Module._load = origLoad;
+    }
+    assert.equal(typeof remoteScript, 'string');
+    assert.match(remoteScript, /key = 'ENTER', name = 'fntv-remote-ok'/);
+    assert.match(remoteScript, /key = '0x10', name = 'fntv-remote-menu-0x10'/);
+    for (const [idx, line] of remoteScript.split(/\r?\n/).entries()) {
+        const stripped = line.replace(/--.*$/, '').replace(/\\'/g, '');
+        const quoteCount = (stripped.match(/'/g) || []).length;
+        assert.equal(quoteCount % 2, 0, `Lua line ${idx + 1} has an unterminated single-quoted string: ${line}`);
+    }
 });
 
 test('media plugin skips refocusing main window during app quit or without windows', () => {

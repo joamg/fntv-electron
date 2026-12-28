@@ -16,7 +16,7 @@ import { PlayerFactory } from '../factory';
 import log from '../../logger';
 import NodeMpv, { TimePosition } from 'node-mpv-2';
 
-const REMOTE_CONTROL_SCRIPT = `
+export const REMOTE_CONTROL_SCRIPT = `
 -- macOS 小米蓝牙遥控器 MPV 键位控制（配合 uosc）：
 -- 1. 菜单键（MENU）：打开 / 关闭可遥控操作的 uosc 功能菜单，并同步显示底部进度与控制栏。
 -- 2. 语音键（F5）：单独切换底部进度条与控制栏的常驻显示 / 隐藏。
@@ -95,7 +95,7 @@ local MENU_CLOSE_BINDINGS = table.concat({
     'MENU script-message-to uosc close-menu',
     '0x10 script-message-to uosc close-menu',
     '0xf735 script-message-to uosc close-menu',
-}, '\n')
+}, string.char(10))
 
 local function enable_playback_bindings()
     cancel_menu_bs_timer()
