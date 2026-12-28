@@ -1221,6 +1221,14 @@ function activateTarget(target: RemoteTarget): void {
         && !target.el.matches('button, a, [role="menuitem"], [role="option"]')
     ) {
         clickPopoverItem(target.el);
+        // 详情页字幕 / 音轨弹层选中某一项后不会自动收起；延迟一拍等 React 状态更新完成后自动关闭并把焦点还给触发器。
+        window.setTimeout(() => {
+            const hoverRoots = getOverlayRoots().filter(root => root.matches(HOVER_POPOVER_SELECTOR));
+            if (hoverRoots.length === 0) return;
+            restoreOverlayTrigger = true;
+            closeOverlay(hoverRoots);
+        }, 120);
+        return;
     } else {
         target.el.click();
     }

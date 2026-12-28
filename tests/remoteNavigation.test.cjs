@@ -126,7 +126,7 @@ test('sidebar link detection excludes w-[260px] episode cards', () => {
     assert.match(code, /function isSidebarLink\(el\)[\s\S]{0,360}querySelector\('a\[href="\/v"\]'\)/);
 });
 
-test('detail hover popover items dispatch bubbling click on inner hit element', () => {
+test('detail hover popover items dispatch bubbling click on inner hit element and close popover', () => {
     const code = fs.readFileSync(
         path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
         'utf8',
@@ -134,4 +134,6 @@ test('detail hover popover items dispatch bubbling click on inner hit element', 
     assert.match(code, /function clickPopoverItem\(el\)/);
     assert.match(code, /document\.elementFromPoint\(clientX,\s*clientY\)/);
     assert.match(code, /target\.el\.closest\(HOVER_POPOVER_SELECTOR\)/);
+    assert.match(code, /getOverlayRoots\(\)\.filter\(root\s*=>\s*root\.matches\(HOVER_POPOVER_SELECTOR\)\)/);
+    assert.match(code, /closeOverlay\(hoverRoots\)/);
 });
