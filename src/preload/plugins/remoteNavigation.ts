@@ -1170,6 +1170,31 @@ function handleHome(): void {
     }
 }
 
+function clickPopoverItem(el: HTMLElement): void {
+    // 详情页字幕 / 音轨弹层的外层 cursor:pointer 容器只绑了 hover 事件，真正的 React onClick
+    // 在内层节点（如 div.flex.size-full.items-center）。由于 preload 开启了 contextIsolation，
+    // 不能读取 main world 的 __reactProps；改为从该行的左侧文本区做命中点击，让事件自然冒泡
+    // 穿过内层 onClick 与外层容器（同时避开右侧可能的删除图标）。
+    const rect = el.getBoundingClientRect();
+    if (rect.width >= 4 && rect.height >= 4) {
+        const clientX = rect.left + Math.max(4, Math.min(rect.width * 0.35, 100));
+        const clientY = rect.top + rect.height / 2;
+        const hit = document.elementFromPoint(clientX, clientY);
+        if (hit && el.contains(hit)) {
+            hit.dispatchEvent(new MouseEvent('click', {
+                bubbles: true,
+                cancelable: true,
+                view: window,
+                clientX,
+                clientY,
+            }));
+            return;
+        }
+    }
+    const inner = el.firstElementChild instanceof HTMLElement ? el.firstElementChild : el;
+    inner.click();
+}
+
 function activateTarget(target: RemoteTarget): void {
     remoteActionAt = Date.now();
     activatedSidebarPath = target.sidebar ? pathFromHref(target.el.getAttribute('href')) : '';
@@ -1190,6 +1215,12 @@ function activateTarget(target: RemoteTarget): void {
             cancelable: true,
             relatedTarget: document.body,
         }));
+    } else if (
+        target.overlay
+        && target.el.closest(HOVER_POPOVER_SELECTOR)
+        && !target.el.matches('button, a, [role="menuitem"], [role="option"]')
+    ) {
+        clickPopoverItem(target.el);
     } else {
         target.el.click();
     }
