@@ -17,6 +17,7 @@ interface RemoteTarget {
 
 // React 重新渲染侧栏激活项时会覆盖 className，所以焦点标记用 data 属性而不是 class。
 const FOCUS_ATTR = 'data-fntv-remote-focused';
+const VIEWPORT_RING_ATTR = 'data-fntv-remote-viewport-ring';
 const CARD_SELECTOR = '.card-root, .continue-card-root, .library-card-root';
 // 首页「影视 ›」分区标题只是一个可点击的 DIV，没有链接或按钮语义，需要单独加入焦点候选。
 const SECTION_LINK_SELECTOR = 'div.flex.cursor-pointer.items-center.gap-1';
@@ -82,6 +83,7 @@ let lastSubtitleTrigger: HTMLElement | null = null;
 let lastOverlayTrigger: HTMLElement | null = null;
 let restoreOverlayTrigger = false;
 let tabRingRafId: number | null = null;
+const viewportRingSurfaces = new WeakSet<HTMLElement>();
 const lastFocusByPath = new Map<string, string>();
 
 function collapseText(value: string | null | undefined): string {
@@ -178,6 +180,9 @@ function injectStyle(): void {
         }
         /* 演职人员卡由视口层的 #fntv-remote-tab-focus 画在外侧，不覆盖头像与姓名。 */
         [${FOCUS_ATTR}]:is(${CAST_CARD_SELECTOR})::after {
+            content: none;
+        }
+        [${FOCUS_ATTR}][${VIEWPORT_RING_ATTR}]::after {
             content: none;
         }
         #fntv-remote-help, #fntv-remote-hint {
@@ -535,9 +540,35 @@ function collectCandidates(): RemoteTarget[] {
         if (anchor && isRendered(anchor)) add(anchor, card);
     }
 
+    // 网站里还有不少只有 cursor:pointer 的点击容器（剧集选集卡片、更多、选集分段等），
+    // 没有 button/link 语义，也不会被 INTERACTIVE_SELECTOR 收集。统一把它们作为候选；
+    // 有可点击子元素时用子元素触发，整块容器作为焦点框的 surface。
+    const claimedPointerRoots: HTMLElement[] = [];
+    const pointerRoots = Array.from(document.body.querySelectorAll<HTMLElement>('*')).filter(element => {
+        if (!isRendered(element) || getComputedStyle(element).cursor !== 'pointer') return false;
+        const parent = element.parentElement;
+        return !parent || getComputedStyle(parent).cursor !== 'pointer';
+    });
+    for (const root of pointerRoots) {
+        if (!inScope(root) || !isUsable(root)) continue;
+        if (root.closest(CARD_SELECTOR) || root.closest(CAST_CARD_SELECTOR)) continue;
+        if (root.closest('[data-fntv-remote-ui]')) continue;
+        // 这些由下面已有的专用候选逻辑处理，避免重复。
+        if (root.matches(INTERACTIVE_SELECTOR) || root.matches(TOOLBAR_PILL_SELECTOR)) continue;
+        // 选集卡片同时有 hover 时才显示的图片链接（opacity 为 0）和可见的标题链接；
+        // 不能只取 querySelector 的第一个，否则会把整张卡误判为不可用。
+        const action = Array.from(root.querySelectorAll<HTMLElement>(INTERACTIVE_SELECTOR))
+            .find(element => isUsable(element)) || (isUsable(root) ? root : null);
+        if (!action) continue;
+        add(action, root);
+        claimedPointerRoots.push(root);
+        viewportRingSurfaces.add(root);
+    }
+
     // 其它按钮、链接（侧栏、详情页操作、筛选器、弹窗里的控件等）。
     for (const el of Array.from(document.querySelectorAll<HTMLElement>(INTERACTIVE_SELECTOR))) {
         if (!inScope(el) || !isUsable(el)) continue;
+        if (claimedPointerRoots.some(root => root.contains(el))) continue;
         if (el.closest(CARD_SELECTOR)) continue; // 已由上面的整卡焦点代表
         if (el.closest('[data-fntv-remote-ui]')) continue;
         if (el instanceof HTMLAnchorElement && (!el.getAttribute('href') || el.getAttribute('href') === '#')) continue;
@@ -623,7 +654,8 @@ function updateTabFocusRing(): void {
     if (!ring) return;
     const tab = !!focusedSurface && focusedSurface.matches('[role="tab"]');
     const castCard = !!focusedSurface && focusedSurface.matches(CAST_CARD_SELECTOR);
-    if (!engaged || !focusedSurface || !focusedSurface.isConnected || (!tab && !castCard)) {
+    const viewportRing = !!focusedSurface && focusedSurface.hasAttribute(VIEWPORT_RING_ATTR);
+    if (!engaged || !focusedSurface || !focusedSurface.isConnected || (!tab && !castCard && !viewportRing)) {
         ring.style.display = 'none';
         return;
     }
@@ -667,6 +699,7 @@ function scheduleTabFocusRingUpdate(): void {
 function clearRing(): void {
     if (focusedSurface) {
         focusedSurface.removeAttribute(FOCUS_ATTR);
+        focusedSurface.removeAttribute(VIEWPORT_RING_ATTR);
         focusedSurface.style.removeProperty('--fntv-remote-ring-radius');
         focusedSurface = null;
     }
@@ -674,12 +707,20 @@ function clearRing(): void {
 }
 
 function setCurrent(target: RemoteTarget): void {
-    if (focusedSurface && focusedSurface !== target.surface) focusedSurface.removeAttribute(FOCUS_ATTR);
+    if (focusedSurface && focusedSurface !== target.surface) {
+        focusedSurface.removeAttribute(FOCUS_ATTR);
+        focusedSurface.removeAttribute(VIEWPORT_RING_ATTR);
+    }
     focusedSurface = target.surface;
     current = target;
     const radius = Number.parseFloat(window.getComputedStyle(focusedSurface).borderTopLeftRadius) || 0;
     focusedSurface.style.setProperty('--fntv-remote-ring-radius', `${Math.max(radius, 8)}px`);
     if (engaged) focusedSurface.setAttribute(FOCUS_ATTR, '');
+    const useViewportRing = target.surface.matches('[role="tab"]')
+        || target.surface.matches(CAST_CARD_SELECTOR)
+        || viewportRingSurfaces.has(target.surface);
+    if (useViewportRing) focusedSurface.setAttribute(VIEWPORT_RING_ATTR, '');
+    else focusedSurface.removeAttribute(VIEWPORT_RING_ATTR);
     // 新页面内容还没加载完时，先临时落到侧栏（或详情页主播放按钮尚未挂载时的海报）的焦点不记入当前路由，
     // 否则 pickDefault 会一直命中这个临时焦点，等不到真正的海报 / 播放按钮。
     const waitingForContent = pendingContentFocus
