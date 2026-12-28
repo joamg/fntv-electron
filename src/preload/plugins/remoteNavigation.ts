@@ -77,6 +77,7 @@ let ignoreProgrammaticEscape = false;
 let pendingContentFocus = false;
 let pendingContentFocusUntil = 0;
 let activatedSidebarPath = '';
+let skipNextFocusScroll = false;
 let lastSubtitleTrigger: HTMLElement | null = null;
 let lastOverlayTrigger: HTMLElement | null = null;
 let restoreOverlayTrigger = false;
@@ -689,7 +690,13 @@ function setCurrent(target: RemoteTarget): void {
     const status = document.getElementById('fntv-remote-status');
     if (status) status.textContent = target.label;
 
-    focusedSurface.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+    // 进入详情页时，页面自己的「滚动到顶部」会在路由变化后稍晚执行。
+    // 如果这里先对主按钮调用 scrollIntoView，会把沿用自上一页的滚动位置
+    // 调整到刚好露出按钮的位置，并抢在页面复位滚动之前，导致详情页停在半途。
+    if (!skipNextFocusScroll) {
+        focusedSurface.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+    }
+    skipNextFocusScroll = false;
     updateTabFocusRing();
 }
 
@@ -1123,6 +1130,9 @@ function onDomMutation(): void {
         clearRing();
         pendingContentFocus = true;
         pendingContentFocusUntil = Date.now() + 3000;
+        // 详情页的内容焦点在路由切换后自动落到播放按钮；这次不要抢先滚动，
+        // 让页面按原本的滚动复位逻辑回到顶部。
+        skipNextFocusScroll = isDetailPage();
         if (navigatedByRemote) engaged = true;
         overlayWasOpen = getOverlayRoots().length > 0;
         scheduleEnsure(80);
