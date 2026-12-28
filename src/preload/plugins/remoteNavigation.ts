@@ -568,6 +568,9 @@ function collectCandidates(): RemoteTarget[] {
     // 其它按钮、链接（侧栏、详情页操作、筛选器、弹窗里的控件等）。
     for (const el of Array.from(document.querySelectorAll<HTMLElement>(INTERACTIVE_SELECTOR))) {
         if (!inScope(el) || !isUsable(el)) continue;
+        // 剧集数字网格的每个格子是 Semi Button 里再包一个真正带 href 的 <a>。
+        // 只保留链接，避免同一个 52px 格子在候选里出现两次（按钮一次、链接一次）。
+        if (el.tagName === 'BUTTON' && el.querySelector('a[href]')) continue;
         if (claimedPointerRoots.some(root => root.contains(el))) continue;
         if (el.closest(CARD_SELECTOR)) continue; // 已由上面的整卡焦点代表
         if (el.closest('[data-fntv-remote-ui]')) continue;
@@ -776,12 +779,105 @@ function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
     return target;
 }
 
+function isSeasonPage(): boolean {
+    return location.pathname.startsWith('/v/tv/season/');
+}
+
+function isSeasonEpisodeRange(target: RemoteTarget): boolean {
+    return !target.sidebar
+        && !target.overlay
+        && /^\d+\s*[-–—~]\s*\d+$/.test(collapseText(target.label));
+}
+
+function isSeasonEpisodeItem(target: RemoteTarget): boolean {
+    const hasEpisodeLink = (target.el.getAttribute('href') || '').startsWith('/v/tv/episode/')
+        || !!target.el.closest('a[href^="/v/tv/episode/"]')
+        || !!target.el.querySelector('a[href^="/v/tv/episode/"]');
+    return !target.sidebar
+        && !target.overlay
+        && hasEpisodeLink;
+}
+
+function seasonRangeFor(candidates: RemoteTarget[], target: RemoteTarget): RemoteTarget | null {
+    const ranges = candidates.filter(isSeasonEpisodeRange);
+    if (ranges.length === 0) return null;
+    const active = ranges.find(range => Number.parseFloat(getComputedStyle(range.surface).fontWeight) >= 600);
+    if (active) return active;
+    const label = collapseText(target.label);
+    const numberMatch = label.match(/^(\d+)$/) || label.match(/^第\s*(\d+)\s*集/);
+    if (numberMatch) {
+        const number = Number(numberMatch[1]);
+        return ranges.find(range => {
+            const match = collapseText(range.label).match(/^(\d+)\s*[-–—~]\s*(\d+)$/);
+            return !!match && number >= Number(match[1]) && number <= Number(match[2]);
+        }) || null;
+    }
+    return ranges[0];
+}
+
+function seasonFirstEpisode(candidates: RemoteTarget[]): RemoteTarget | null {
+    return candidates
+        .filter(isSeasonEpisodeItem)
+        .map(item => ({ item, rect: item.surface.getBoundingClientRect() }))
+        .filter(({ rect }) => rect.width >= 2 && rect.height >= 2)
+        .sort((a, b) => Math.abs(a.rect.top - b.rect.top) > 1
+            ? a.rect.top - b.rect.top
+            : a.rect.left - b.rect.left)[0]?.item || null;
+}
+
+function isSeasonLayoutToggle(target: RemoteTarget): boolean {
+    return !target.sidebar
+        && !target.overlay
+        && !!target.el.closest('div[title^="切换为"]');
+}
+
 function pickInDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[], direction: Direction): RemoteTarget | null {
     const origin = currentTarget.surface.getBoundingClientRect();
     const originX = origin.left + origin.width / 2;
     const originY = origin.top + origin.height / 2;
     let best: RemoteTarget | null = null;
     let bestScore = Number.POSITIVE_INFINITY;
+
+    if (isSeasonPage()) {
+        // 剧集详情页的分区顺序是：主播放按钮 → 选集范围（1-30 / 31-40）→ 剧集网格。
+        // 纯几何算法会让「第1集」往下直接落到正下方的第6集，也会让选集里的数字往上
+        // 一路走到主按钮或布局切换，永远回不到选集范围行。这里固定这几个跨区入口。
+        if (direction === 'down' && isPrimaryPlayTarget(currentTarget)) {
+            const range = seasonRangeFor(candidates, currentTarget);
+            if (range) return range;
+        }
+        if (direction === 'down' && isSeasonEpisodeRange(currentTarget)) {
+            const firstEpisode = seasonFirstEpisode(candidates);
+            if (firstEpisode) return firstEpisode;
+        }
+        if (direction === 'right' && isSeasonEpisodeRange(currentTarget)) {
+            const ranges = candidates
+                .filter(isSeasonEpisodeRange)
+                .sort((a, b) => a.surface.getBoundingClientRect().left - b.surface.getBoundingClientRect().left);
+            const index = ranges.findIndex(range => range.el === currentTarget.el);
+            if (index >= 0 && index < ranges.length - 1) return ranges[index + 1];
+            const layout = candidates.find(candidate => !candidate.sidebar && !candidate.overlay
+                && !!candidate.el.closest('div[title^="切换为"]'));
+            if (layout) return layout;
+        }
+        if (isSeasonLayoutToggle(currentTarget)) {
+            const range = seasonRangeFor(candidates, currentTarget);
+            if ((direction === 'up' || direction === 'left') && range) return range;
+            if (direction === 'down') {
+                const firstEpisode = seasonFirstEpisode(candidates);
+                if (firstEpisode) return firstEpisode;
+            }
+        }
+        if (direction === 'up' && isSeasonEpisodeItem(currentTarget)) {
+            const hasEpisodeAbove = candidates.some(candidate => candidate !== currentTarget
+                && isSeasonEpisodeItem(candidate)
+                && candidate.surface.getBoundingClientRect().bottom <= origin.top + 1);
+            if (!hasEpisodeAbove) {
+                const range = seasonRangeFor(candidates, currentTarget);
+                if (range) return range;
+            }
+        }
+    }
 
     // 首页「影视」这类分区标题位于海报行上方。只有最左侧海报能靠几何位置摸到标题，
     // 其余列会直接越过标题，跳到「继续观看」甚至顶部搜索按钮。在海报卡上按上时，
