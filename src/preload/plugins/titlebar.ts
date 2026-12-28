@@ -86,6 +86,17 @@ function injectTitleBar(): void {
 
     // macOS 页面直接延伸到窗口顶部；留出顶边距会出现一条白色横条。
     if (!isMac) document.body.style.paddingTop = '10px';
+    // macOS 自带交通灯；给侧栏 logo 顶部多留 10px，避免紧贴三键。
+    if (isMac) {
+        const spacingStyle = document.createElement('style');
+        spacingStyle.id = 'fntv-mac-sidebar-top-spacing';
+        spacingStyle.textContent = `
+            div[class~="w-[260px]"][class~="px-5"][class~="py-7"] {
+                padding-top: 38px !important;
+            }
+        `;
+        document.head.appendChild(spacingStyle);
+    }
     // 防止出现双重滚动条
     document.documentElement.style.overflowY = 'hidden';
     document.body.appendChild(bar);
