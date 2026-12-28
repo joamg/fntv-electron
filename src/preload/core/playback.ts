@@ -118,7 +118,11 @@ export function findSemanticPlayButton(element: Element): HTMLElement | null {
         .replace(/\s+/g, '')
         .toLowerCase();
 
-    if (/^(立即|继续|重新)?播放$/.test(label) || label === 'play') return button;
+    if (
+        /^(立即|继续|重新)?播放$/.test(label)
+        || label === 'play'
+        || /^(继续|立即|重新)?第[0-9零一二三四五六七八九十百千万两]+集$/.test(label)
+    ) return button;
     if (button.querySelector('[data-icon*="play" i], [class*="play-icon" i]')) return button;
 
     return null;
