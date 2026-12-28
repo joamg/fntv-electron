@@ -60,6 +60,8 @@ test('mpv remote script uses unique temp path, cleans up, and guards duplicate e
     assert.equal(typeof remoteScript, 'string');
     assert.match(remoteScript, /key = 'ENTER', name = 'fntv-remote-ok'/);
     assert.match(remoteScript, /key = '0x10', name = 'fntv-remote-menu-0x10'/);
+    assert.match(remoteScript, /set-min-visibility/);
+    assert.doesNotMatch(remoteScript, /script-binding',\s*'uosc\/menu'/);
     for (const [idx, line] of remoteScript.split(/\r?\n/).entries()) {
         const stripped = line.replace(/--.*$/, '').replace(/\\'/g, '');
         const quoteCount = (stripped.match(/'/g) || []).length;

@@ -352,9 +352,8 @@ function createUi(): void {
         <div class="fntv-remote-row"><span class="fntv-remote-key">OK</span><span class="fntv-remote-desc">单击暂停 · 双击切换全屏</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">左右</span><span class="fntv-remote-desc">快退 / 快进 10 秒</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">上下</span><span class="fntv-remote-desc">减小 / 增大音量</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">菜单</span><span class="fntv-remote-desc">打开操作菜单并显示进度控制栏</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">语音</span><span class="fntv-remote-desc">显示 / 隐藏底部进度与控制栏</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">关闭菜单或退出播放</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">菜单 / 语音</span><span class="fntv-remote-desc">显示 / 隐藏底部进度条与操作栏</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">隐藏操作栏或退出播放</span></div>
         <div class="fntv-remote-foot">音量键由 macOS 系统处理 · 按任意键关闭</div>
     `;
     document.body.appendChild(help);
