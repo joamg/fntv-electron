@@ -69,6 +69,7 @@ let helpOpen = false;
 let current: RemoteTarget | null = null;
 let focusedSurface: HTMLElement | null = null;
 let lastPath = '';
+let preferRememberedOnSeasonReturn = false;
 let overlayWasOpen = false;
 let remoteActionAt = 0;
 let ensureTimer: number | null = null;
@@ -636,6 +637,17 @@ function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
     // 弹窗 / 弹出菜单打开时，优先在弹窗内部操作。
     if (candidates[0].overlay) return candidates[0];
 
+    // 从剧集单集详情返回季详情时，回到刚看过的那张选集卡片（而不是季页头部的
+    // 「播放第 N 集」主按钮）；其余场景仍优先主播放按钮。
+    if (preferRememberedOnSeasonReturn) {
+        const remembered = lastFocusByPath.get(pageKey());
+        const match = remembered ? candidates.find(item => item.key === remembered) : null;
+        if (match) return match;
+        // 选集卡片可能比季页头部的主按钮晚挂载。等待期间不要退回到主按钮，
+        // 否则不仅会抢走焦点，还会把原来记住的选集卡片覆盖掉。
+        if (pendingContentFocus && Date.now() < pendingContentFocusUntil) return null;
+    }
+
     // 详情页的播放按钮（含剧集「播放第1集」等）是主操作，必须比页内记忆和海报卡片优先。
     // 否则从海报进入剧集或再次进入详情页时，会落到海报或上次停留的喜欢 / 字幕等控件。
     const primary = findPrimaryPlayTarget(candidates);
@@ -759,14 +771,19 @@ function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
         const detail = isDetailPage();
         const preferredIsPrimary = !!preferred && isPrimaryPlayTarget(preferred);
         const targetIsPrimary = !!target && isPrimaryPlayTarget(target);
+        const preferredIsSeasonReturnCard = !!preferred
+            && detail
+            && preferRememberedOnSeasonReturn
+            && isSeasonEpisodeItem(preferred);
         if (preferred && (
             (preferredIsPrimary && !targetIsPrimary)
+            || (preferredIsSeasonReturnCard && (!target || target.key !== preferred.key))
             || (!detail && isContentTarget(preferred) && (!target || !isContentTarget(target)))
         )) {
             target = preferred;
         }
         const settled = detail
-            ? preferredIsPrimary
+            ? (preferredIsPrimary || preferredIsSeasonReturnCard)
             : (!!preferred && isContentTarget(preferred));
         if (settled) pendingContentFocus = false;
     }
@@ -1245,6 +1262,8 @@ function scheduleEnsure(delay = 60): void {
 function onDomMutation(): void {
     const path = pageKey();
     if (path !== lastPath) {
+        preferRememberedOnSeasonReturn = lastPath.startsWith('/v/tv/episode/')
+            && path.startsWith('/v/tv/season/');
         const previous = current;
         const keepSidebarFocus = activatedSidebarPath === path
             && !!previous
