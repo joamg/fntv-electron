@@ -1285,7 +1285,7 @@ function onDomMutation(): void {
         current = null;
         clearRing();
         pendingContentFocus = true;
-        pendingContentFocusUntil = Date.now() + 3000;
+        pendingContentFocusUntil = Date.now() + (isDetailPage() ? 8000 : 3000);
         // 详情页的内容焦点在路由切换后自动落到播放按钮；这次不要抢先滚动，
         // 让页面按原本的滚动复位逻辑回到顶部。
         skipNextFocusScroll = isDetailPage();
