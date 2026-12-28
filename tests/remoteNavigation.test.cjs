@@ -34,11 +34,15 @@ test('mpv remote script uses unique temp path, cleans up, and guards duplicate e
     assert.match(code, /cleanupRemoteScript\(\)/);
     assert.match(code, /if\s*\(this\.hasExited\)\s*return;/);
     assert.match(code, /user-data\/uosc\/menu\/type/);
+    assert.match(code, /user-data\/uosc\/remote-focus\/active/);
     assert.match(code, /key = 'MENU', name = 'fntv-remote-menu'/);
     assert.match(code, /key = '0x10', name = 'fntv-remote-menu-0x10'/);
     assert.match(code, /add_forced_key_binding\('F5',\s*'fntv-remote-toggle-ui'/);
-    assert.match(code, /disable_playback_bindings\(\)/);
-    assert.match(code, /enable_playback_bindings\(\)/);
+    assert.match(code, /remote-focus-show/);
+    assert.match(code, /remote-focus-hide/);
+    assert.match(code, /remote-focus-move/);
+    assert.match(code, /remote-focus-activate/);
+    assert.match(code, /remote-focus-back/);
     assert.doesNotMatch(code, /table\.concat\(\{[\s\S]*?\},\s*'\r?\n'\)/);
 
     const Module = require('node:module');
@@ -60,7 +64,9 @@ test('mpv remote script uses unique temp path, cleans up, and guards duplicate e
     assert.equal(typeof remoteScript, 'string');
     assert.match(remoteScript, /key = 'ENTER', name = 'fntv-remote-ok'/);
     assert.match(remoteScript, /key = '0x10', name = 'fntv-remote-menu-0x10'/);
-    assert.match(remoteScript, /set-min-visibility/);
+    assert.match(remoteScript, /remote-focus-show/);
+    assert.match(remoteScript, /remote-focus-move/);
+    assert.match(remoteScript, /remote-focus-activate/);
     assert.doesNotMatch(remoteScript, /script-binding',\s*'uosc\/menu'/);
     for (const [idx, line] of remoteScript.split(/\r?\n/).entries()) {
         const stripped = line.replace(/--.*$/, '').replace(/\\'/g, '');

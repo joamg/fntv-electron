@@ -18,15 +18,15 @@ import NodeMpv, { TimePosition } from 'node-mpv-2';
 
 export const REMOTE_CONTROL_SCRIPT = `
 -- macOS 小米蓝牙遥控器 MPV 键位控制（配合 uosc）：
--- 1. 菜单键（MENU / 0x10 / 0xf735）与语音键（F5）：显示 / 隐藏底部进度条及其上方的操作栏（不弹出原生列表菜单）。
--- 2. OK 键（ENTER）：单击暂停/播放，双击（350ms 内）切换全屏/窗口。
--- 3. 方向键：左右快退/快进 10 秒，上下调节音量。
--- 4. 返回键（BS / ESC）：操作栏显示时先收起操作栏；操作栏隐藏时退出播放。
---    （若通过鼠标点开了 uosc 内部弹出菜单，也会自动让出导航键并支持返回/菜单键关闭该弹层。）
+-- 1. 菜单键（MENU / 0x10 / 0xf735）与语音键（F5）：显示 / 隐藏底部进度条及操作栏，并启用方向键走焦。
+-- 2. 操作栏隐藏时：OK 单击暂停/播放、双击（350ms 内）切换全屏；左右快退/快进 10 秒；上下调音量；返回退出播放。
+-- 3. 操作栏显示时：左右在操作按钮间走焦，下切换到进度条（进度条上左右快退/快进、确定暂停/播放、上返回按钮行），
+--    确定执行当前聚焦按钮（倍速按钮支持确定进入调节模式）；再按菜单键或返回键收起操作栏。
+-- 4. 若打开了 uosc 弹出子菜单（如菜单/字幕/音轨/弹幕/播放列表），自动让出方向键/OK 给子菜单，
+--    返回或菜单键关闭子菜单后自动回到操作栏焦点。
 local mp = require 'mp'
 
 local DOUBLE_PRESS_INTERVAL = 0.35
-local UI_ELEMENTS = 'timeline,controls,volume,top_bar'
 
 local pending_single = nil
 local last_press_at = nil
@@ -48,11 +48,6 @@ local function cancel_menu_bs_timer()
     end
 end
 
-local function set_ui_visible(visible)
-    ui_visible = visible
-    mp.commandv('script-message-to', 'uosc', 'set-min-visibility', visible and '1' or '0', UI_ELEMENTS)
-end
-
 local function on_ok()
     local now = mp.get_time()
     if last_press_at and now - last_press_at <= DOUBLE_PRESS_INTERVAL then
@@ -71,13 +66,9 @@ local function on_ok()
     end)
 end
 
-local function on_back()
+local function on_playback_back()
     cancel_single()
     last_press_at = nil
-    if ui_visible then
-        set_ui_visible(false)
-        return
-    end
     mp.command('quit')
 end
 
@@ -88,8 +79,19 @@ local PLAYBACK_BINDINGS = {
     { key = 'RIGHT', name = 'fntv-remote-right', fn = function() mp.command('seek 10') end, flags = { repeatable = true } },
     { key = 'UP', name = 'fntv-remote-up', fn = function() mp.command('add volume 5') end, flags = { repeatable = true } },
     { key = 'DOWN', name = 'fntv-remote-down', fn = function() mp.command('add volume -5') end, flags = { repeatable = true } },
-    { key = 'BS', name = 'fntv-remote-bs', fn = on_back },
-    { key = 'ESC', name = 'fntv-remote-esc', fn = on_back },
+    { key = 'BS', name = 'fntv-remote-bs', fn = on_playback_back },
+    { key = 'ESC', name = 'fntv-remote-esc', fn = on_playback_back },
+}
+
+local BAR_NAV_BINDINGS = {
+    { key = 'ENTER', name = 'fntv-remote-bar-ok', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-activate') end },
+    { key = 'KP_ENTER', name = 'fntv-remote-bar-kp-ok', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-activate') end },
+    { key = 'LEFT', name = 'fntv-remote-bar-left', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-move', 'left') end, flags = { repeatable = true } },
+    { key = 'RIGHT', name = 'fntv-remote-bar-right', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-move', 'right') end, flags = { repeatable = true } },
+    { key = 'UP', name = 'fntv-remote-bar-up', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-move', 'up') end, flags = { repeatable = true } },
+    { key = 'DOWN', name = 'fntv-remote-bar-down', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-move', 'down') end, flags = { repeatable = true } },
+    { key = 'BS', name = 'fntv-remote-bar-bs', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-back') end },
+    { key = 'ESC', name = 'fntv-remote-bar-esc', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-back') end },
 }
 
 local MENU_KEYS = {
@@ -108,28 +110,55 @@ local MENU_CLOSE_BINDINGS = table.concat({
     '0xf735 script-message-to uosc close-menu',
 }, string.char(10))
 
-local function enable_playback_bindings()
-    cancel_menu_bs_timer()
-    mp.commandv('disable-section', MENU_CLOSE_SECTION)
-    for _, b in ipairs(PLAYBACK_BINDINGS) do
+local function remove_bindings(bindings)
+    for _, b in ipairs(bindings) do
+        mp.remove_key_binding(b.name)
+    end
+end
+
+local function add_bindings(bindings)
+    for _, b in ipairs(bindings) do
         mp.add_forced_key_binding(b.key, b.name, b.fn, b.flags)
     end
 end
 
-local function disable_playback_bindings()
-    cancel_single()
-    last_press_at = nil
-    for _, b in ipairs(PLAYBACK_BINDINGS) do
-        mp.remove_key_binding(b.name)
-    end
+local function apply_active_bindings()
     cancel_menu_bs_timer()
-    menu_bs_timer = mp.add_timeout(0.18, function()
-        menu_bs_timer = nil
-        if not menu_open then return end
-        mp.commandv('disable-section', MENU_CLOSE_SECTION)
-        mp.commandv('define-section', MENU_CLOSE_SECTION, MENU_CLOSE_BINDINGS, 'force')
-        mp.commandv('enable-section', MENU_CLOSE_SECTION, 'allow-hide-cursor+allow-vo-dragging')
-    end)
+    mp.commandv('disable-section', MENU_CLOSE_SECTION)
+    if menu_open then
+        cancel_single()
+        last_press_at = nil
+        remove_bindings(PLAYBACK_BINDINGS)
+        remove_bindings(BAR_NAV_BINDINGS)
+        menu_bs_timer = mp.add_timeout(0.18, function()
+            menu_bs_timer = nil
+            if not menu_open then return end
+            mp.commandv('disable-section', MENU_CLOSE_SECTION)
+            mp.commandv('define-section', MENU_CLOSE_SECTION, MENU_CLOSE_BINDINGS, 'force')
+            mp.commandv('enable-section', MENU_CLOSE_SECTION, 'allow-hide-cursor+allow-vo-dragging')
+        end)
+        return
+    end
+
+    if ui_visible then
+        cancel_single()
+        last_press_at = nil
+        remove_bindings(PLAYBACK_BINDINGS)
+        add_bindings(BAR_NAV_BINDINGS)
+    else
+        remove_bindings(BAR_NAV_BINDINGS)
+        add_bindings(PLAYBACK_BINDINGS)
+    end
+end
+
+local function set_bar_visible(visible)
+    ui_visible = visible
+    if visible then
+        mp.commandv('script-message-to', 'uosc', 'remote-focus-show')
+    else
+        mp.commandv('script-message-to', 'uosc', 'remote-focus-hide')
+    end
+    apply_active_bindings()
 end
 
 local function on_toggle_ui_key()
@@ -140,7 +169,7 @@ local function on_toggle_ui_key()
         mp.commandv('script-message-to', 'uosc', 'close-menu')
         return
     end
-    set_ui_visible(not ui_visible)
+    set_bar_visible(not ui_visible)
 end
 
 mp.observe_property('user-data/uosc/menu/type', 'native', function(_, value)
@@ -149,14 +178,20 @@ mp.observe_property('user-data/uosc/menu/type', 'native', function(_, value)
         return
     end
     menu_open = is_open
-    if menu_open then
-        disable_playback_bindings()
-    else
-        enable_playback_bindings()
-    end
+    apply_active_bindings()
 end)
 
-enable_playback_bindings()
+mp.observe_property('user-data/uosc/remote-focus/active', 'native', function(_, value)
+    if value == nil then return end
+    local is_active = value == true
+    if is_active == ui_visible then
+        return
+    end
+    ui_visible = is_active
+    apply_active_bindings()
+end)
+
+apply_active_bindings()
 for _, mk in ipairs(MENU_KEYS) do
     mp.add_forced_key_binding(mk.key, mk.name, on_toggle_ui_key)
 end

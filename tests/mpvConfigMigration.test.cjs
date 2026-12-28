@@ -94,3 +94,41 @@ test('first initialization does not overwrite pre-existing user state', (t) => {
     assert.equal(fs.readFileSync(path.join(user, 'script-opts', 'uosc.conf'), 'utf8'), 'user-controls');
     assert.equal(fs.readFileSync(path.join(user, 'scripts', 'uosc_danmaku', 'main.lua'), 'utf8'), 'bundled');
 });
+
+test('syncs only managed uosc remote-focus lua files while preserving user uosc state', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fntv-mpv-uosc-sync-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    const portable = path.join(root, 'portable_config');
+    const user = path.join(root, 'user_config');
+    const relFiles = [
+        'main.lua',
+        path.join('elements', 'Controls.lua'),
+        path.join('elements', 'Button.lua'),
+        path.join('elements', 'Speed.lua'),
+        path.join('elements', 'Timeline.lua'),
+    ];
+    fs.mkdirSync(path.join(portable, 'scripts', 'uosc_danmaku'), { recursive: true });
+    fs.writeFileSync(path.join(portable, 'scripts', 'uosc_danmaku', 'main.lua'), 'danmaku');
+    fs.mkdirSync(path.join(user, 'scripts', 'uosc_danmaku'), { recursive: true });
+    fs.mkdirSync(path.join(user, 'scripts', 'uosc', 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(user, 'script-opts'), { recursive: true });
+    fs.writeFileSync(path.join(user, 'scripts', 'uosc', 'bin', 'ziggy-darwin'), 'user-ziggy');
+    fs.writeFileSync(path.join(user, 'script-opts', 'uosc.conf'), 'user-uosc-conf');
+
+    for (const rel of relFiles) {
+        const src = path.join(portable, 'scripts', 'uosc', rel);
+        const dst = path.join(user, 'scripts', 'uosc', rel);
+        fs.mkdirSync(path.dirname(src), { recursive: true });
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.writeFileSync(src, `bundled:${rel}`);
+        fs.writeFileSync(dst, `old:${rel}`);
+    }
+
+    assert.equal(synchronizeMpvConfig(portable, user), 'updated');
+    for (const rel of relFiles) {
+        assert.equal(fs.readFileSync(path.join(user, 'scripts', 'uosc', rel), 'utf8'), `bundled:${rel}`);
+    }
+    assert.equal(fs.readFileSync(path.join(user, 'scripts', 'uosc', 'bin', 'ziggy-darwin'), 'utf8'), 'user-ziggy');
+    assert.equal(fs.readFileSync(path.join(user, 'script-opts', 'uosc.conf'), 'utf8'), 'user-uosc-conf');
+});

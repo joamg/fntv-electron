@@ -71,5 +71,25 @@ export function synchronizeMpvConfig(
     const destinationPluginDir = path.join(scriptsDir, managedPlugin);
     fs.rmSync(destinationPluginDir, { recursive: true, force: true });
     copyDirectoryRecursive(sourcePluginDir, destinationPluginDir);
+
+    const managedUoscFiles = [
+        'main.lua',
+        path.join('elements', 'Controls.lua'),
+        path.join('elements', 'Button.lua'),
+        path.join('elements', 'Speed.lua'),
+        path.join('elements', 'Timeline.lua'),
+    ];
+    const sourceUoscDir = path.join(portableConfigDir, 'scripts', 'uosc');
+    const destinationUoscDir = path.join(scriptsDir, 'uosc');
+    if (fs.existsSync(sourceUoscDir) && fs.existsSync(destinationUoscDir)) {
+        for (const relPath of managedUoscFiles) {
+            const srcFile = path.join(sourceUoscDir, relPath);
+            const dstFile = path.join(destinationUoscDir, relPath);
+            if (fs.existsSync(srcFile)) {
+                fs.mkdirSync(path.dirname(dstFile), { recursive: true });
+                fs.copyFileSync(srcFile, dstFile);
+            }
+        }
+    }
     return 'updated';
 }
