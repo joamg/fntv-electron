@@ -1056,26 +1056,11 @@ function findExpandedTrigger(): HTMLElement | null {
 }
 
 function closeOverlay(roots: HTMLElement[]): void {
-    const closeButton = findCloseButton(roots);
     current = null;
     clearRing();
 
-    if (closeButton) {
-        remoteActionAt = Date.now();
-        closeButton.click();
-        scheduleEnsure(120);
-        return;
-    }
-
-    const expandedTrigger = findExpandedTrigger();
-    if (expandedTrigger) {
-        remoteActionAt = Date.now();
-        expandedTrigger.click();
-        scheduleEnsure(180);
-        return;
-    }
-
-    // 字幕弹层由 hover 打开，不是 Semi Dropdown，Escape 也关不掉。
+    // 字幕弹层由 hover 打开，不是 Semi Dropdown，Escape 也关不掉；
+    // 且弹层内的「关闭」（关闭字幕）选项会被 findCloseButton 误判为关闭弹窗按钮，必须最先处理。
     if (roots.some(root => root.matches(HOVER_POPOVER_SELECTOR))) {
         const trigger = (lastSubtitleTrigger && lastSubtitleTrigger.isConnected && isRendered(lastSubtitleTrigger))
             ? lastSubtitleTrigger
@@ -1096,6 +1081,22 @@ function closeOverlay(roots: HTMLElement[]): void {
             scheduleEnsure(180);
             return;
         }
+    }
+
+    const closeButton = findCloseButton(roots);
+    if (closeButton) {
+        remoteActionAt = Date.now();
+        closeButton.click();
+        scheduleEnsure(120);
+        return;
+    }
+
+    const expandedTrigger = findExpandedTrigger();
+    if (expandedTrigger) {
+        remoteActionAt = Date.now();
+        expandedTrigger.click();
+        scheduleEnsure(180);
+        return;
     }
 
     // 大多数 Semi UI 弹窗监听 Escape；派发一个键盘事件让应用自己关闭它。

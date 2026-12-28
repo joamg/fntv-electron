@@ -136,4 +136,10 @@ test('detail hover popover items dispatch bubbling click on inner hit element an
     assert.match(code, /target\.el\.closest\(HOVER_POPOVER_SELECTOR\)/);
     assert.match(code, /getOverlayRoots\(\)\.filter\(root\s*=>\s*root\.matches\(HOVER_POPOVER_SELECTOR\)\)/);
     assert.match(code, /closeOverlay\(hoverRoots\)/);
+    const fnStart = code.indexOf('function closeOverlay(roots)');
+    assert.ok(fnStart >= 0);
+    const fnBody = code.slice(fnStart, fnStart + 1800);
+    const hoverIdx = fnBody.indexOf('HOVER_POPOVER_SELECTOR');
+    const closeBtnIdx = fnBody.indexOf('findCloseButton(roots)');
+    assert.ok(hoverIdx >= 0 && closeBtnIdx > hoverIdx, 'HOVER_POPOVER_SELECTOR must run before findCloseButton(roots)');
 });
