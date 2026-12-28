@@ -62,5 +62,26 @@ test('detail pages wait for and prioritize series play / first-episode buttons o
     assert.match(code, /function findPrimaryPlayTarget\(/);
     assert.match(code, /PRIMARY_PLAY_LABEL_RE/);
     assert.match(code, /FIRST_EPISODE_LABEL_RE/);
-    assert.match(code, /function moveFocus\(direction\)[\s\S]{0,120}pendingContentFocus\s*=\s*false/);
+    assert.match(code, /function moveFocus\(direction\)[\s\S]{0,120}clearPendingContentFocus\(\)/);
+});
+
+test('detail route transitions ignore stale primary buttons, avoid sidebar fallback while loading, and re-poll until settled', () => {
+    const code = fs.readFileSync(
+        path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
+        'utf8',
+    );
+    assert.match(code, /function captureStalePrimaryElements\(\)/);
+    assert.match(code, /function isStalePrimaryElement\(/);
+    assert.match(code, /if\s*\(isDetailPage\(\)\s*&&\s*pendingContentFocus\s*&&\s*Date\.now\(\)\s*<\s*pendingContentFocusUntil\)\s*\{\s*return null;\s*\}/);
+    assert.match(code, /if\s*\(pendingContentFocus\s*&&\s*Date\.now\(\)\s*<\s*pendingContentFocusUntil\)\s*\{[\s\S]{0,160}scheduleEnsure\(100\)/);
+    assert.match(code, /scheduleEnsure\(80,\s*true\)/);
+});
+
+test('sidebar link detection excludes w-[260px] episode cards', () => {
+    const code = fs.readFileSync(
+        path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
+        'utf8',
+    );
+    assert.match(code, /function isSidebarLink\(el\)[\s\S]{0,300}w-\[260px\]"\]\[class~="h-full"/);
+    assert.match(code, /function isSidebarLink\(el\)[\s\S]{0,360}querySelector\('a\[href="\/v"\]'\)/);
 });

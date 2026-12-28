@@ -78,6 +78,7 @@ let hintShown = false;
 let ignoreProgrammaticEscape = false;
 let pendingContentFocus = false;
 let pendingContentFocusUntil = 0;
+let stalePrimaryLabels = new Map<HTMLElement, string>();
 let activatedSidebarPath = '';
 let skipNextFocusScroll = false;
 let lastSubtitleTrigger: HTMLElement | null = null;
@@ -106,7 +107,12 @@ function pathFromHref(href: string | null): string {
 }
 
 function isSidebarLink(el: HTMLElement): boolean {
-    return el.matches('a[href]') && el.closest('div[class~="w-[260px]"]') !== null;
+    if (!el.matches('a[href]')) return false;
+    // 选集卡片的容器同样带有 w-[260px]，必须限定到整高且包含首页链接的左侧栏，
+    // 否则选集卡片会被误判为侧栏链接，按确认进入单集时触发 keepSidebarFocus，
+    // 跳过等待播放按钮并直接落焦到左侧栏「首页」。
+    const sidebar = el.closest<HTMLElement>('div[class~="w-[260px]"][class~="h-full"]');
+    return sidebar !== null && sidebar.querySelector('a[href="/v"]') !== null;
 }
 
 function injectStyle(): void {
@@ -598,32 +604,61 @@ function isDetailPage(): boolean {
     return DETAIL_ROUTE_RE.test(location.pathname) || DETAIL_ROUTE_RE.test(location.hash);
 }
 
+function isStalePrimaryElement(el: HTMLElement, label: string): boolean {
+    if (!pendingContentFocus || stalePrimaryLabels.size === 0) return false;
+    const prevLabel = stalePrimaryLabels.get(el);
+    return prevLabel !== undefined && prevLabel === collapseText(label);
+}
+
+function captureStalePrimaryElements(): void {
+    stalePrimaryLabels = new Map();
+    const selector = 'button[data-mpv-detail-intercepted="true"], button.semi-button-primary';
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
+        stalePrimaryLabels.set(el, targetLabel(el, el));
+    }
+}
+
+function clearPendingContentFocus(): void {
+    pendingContentFocus = false;
+    pendingContentFocusUntil = 0;
+    stalePrimaryLabels.clear();
+}
+
 function isPrimaryPlayTarget(target: RemoteTarget): boolean {
     if (target.sidebar || target.surface.matches(CARD_SELECTOR)) return false;
+    if (isStalePrimaryElement(target.el, target.label) || isStalePrimaryElement(target.surface, target.label)) return false;
     if (target.surface.matches('button[data-mpv-detail-intercepted="true"]')) return true;
+    if (target.el.matches('button[data-mpv-detail-intercepted="true"]')) return true;
     if (target.el.matches('button.semi-button-primary') && PRIMARY_SEMI_PLAY_RE.test(target.label)) return true;
     if (target.el.matches('button, [role="button"], a[href]') && PRIMARY_PLAY_LABEL_RE.test(target.label)) return true;
     return false;
 }
 
 function findPrimaryPlayTarget(candidates: RemoteTarget[]): RemoteTarget | null {
-    const intercepted = candidates.find(item => !item.sidebar && item.surface.matches('button[data-mpv-detail-intercepted="true"]'));
+    const intercepted = candidates.find(item => !item.sidebar
+        && !isStalePrimaryElement(item.el, item.label)
+        && !isStalePrimaryElement(item.surface, item.label)
+        && (item.surface.matches('button[data-mpv-detail-intercepted="true"]')
+            || item.el.matches('button[data-mpv-detail-intercepted="true"]')));
     if (intercepted) return intercepted;
 
     const semiPrimary = candidates.find(item => !item.sidebar
         && !item.surface.matches(CARD_SELECTOR)
+        && !isStalePrimaryElement(item.el, item.label)
         && item.el.matches('button.semi-button-primary')
         && PRIMARY_SEMI_PLAY_RE.test(item.label));
     if (semiPrimary) return semiPrimary;
 
     const playControl = candidates.find(item => !item.sidebar
         && !item.surface.matches(CARD_SELECTOR)
+        && !isStalePrimaryElement(item.el, item.label)
         && item.el.matches('button, [role="button"], a[href]')
         && PRIMARY_PLAY_LABEL_RE.test(item.label));
     if (playControl) return playControl;
 
     return candidates.find(item => !item.sidebar
         && !item.surface.matches(CARD_SELECTOR)
+        && !isStalePrimaryElement(item.el, item.label)
         && item.el.matches('button, [role="button"]')
         && FIRST_EPISODE_LABEL_RE.test(item.label)) || null;
 }
@@ -652,6 +687,11 @@ function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
     // 否则从海报进入剧集或再次进入详情页时，会落到海报或上次停留的喜欢 / 字幕等控件。
     const primary = findPrimaryPlayTarget(candidates);
     if (primary) return primary;
+
+    // 详情页切换后主播放按钮尚未挂载时，等待它出现，不要先落到左侧栏「首页」或页内次要按钮。
+    if (isDetailPage() && pendingContentFocus && Date.now() < pendingContentFocusUntil) {
+        return null;
+    }
 
     const remembered = lastFocusByPath.get(pageKey());
     if (remembered) {
@@ -785,7 +825,10 @@ function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
         const settled = detail
             ? (preferredIsPrimary || preferredIsSeasonReturnCard)
             : (!!preferred && isContentTarget(preferred));
-        if (settled) pendingContentFocus = false;
+        if (settled) clearPendingContentFocus();
+    } else if (pendingContentFocus && Date.now() >= pendingContentFocusUntil) {
+        clearPendingContentFocus();
+        if (!target) target = pickDefault(candidates);
     }
     if (!target) {
         current = null;
@@ -947,8 +990,7 @@ function pickInDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[]
 }
 
 function moveFocus(direction: Direction): void {
-    pendingContentFocus = false;
-    pendingContentFocusUntil = 0;
+    clearPendingContentFocus();
     const candidates = collectCandidates();
     const target = ensureCurrent(candidates);
     if (!target) return;
@@ -1245,55 +1287,68 @@ function consume(event: KeyboardEvent): void {
     event.stopImmediatePropagation();
 }
 
-function scheduleEnsure(delay = 60): void {
-    if (ensureTimer !== null) return;
+function scheduleEnsure(delay = 60, reset = false): void {
+    if (ensureTimer !== null) {
+        if (!reset) return;
+        window.clearTimeout(ensureTimer);
+        ensureTimer = null;
+    }
     ensureTimer = window.setTimeout(() => {
         ensureTimer = null;
         if (!engaged || helpOpen) return;
+        if (handleRouteChangeIfNeeded()) return;
         const candidates = collectCandidates();
         const target = ensureCurrent(candidates);
-        if (!target && candidates.length === 0 && getOverlayRoots().length > 0) {
+        if (pendingContentFocus && Date.now() < pendingContentFocusUntil) {
+            // 详情页主按钮可能通过样式/文本变化显现而非 childList 变更，持续短间隔复检直到就绪或超时。
+            scheduleEnsure(100);
+        } else if (!target && candidates.length === 0 && getOverlayRoots().length > 0) {
             // 弹窗内容可能异步挂载，稍后再试一次。
             scheduleEnsure(120);
         }
     }, delay);
 }
 
-function onDomMutation(): void {
+function handleRouteChangeIfNeeded(): boolean {
     const path = pageKey();
-    if (path !== lastPath) {
-        preferRememberedOnSeasonReturn = lastPath.startsWith('/v/tv/episode/')
-            && path.startsWith('/v/tv/season/');
-        const previous = current;
-        const keepSidebarFocus = activatedSidebarPath === path
-            && !!previous
-            && previous.sidebar
-            && pathFromHref(previous.el.getAttribute('href')) === path;
-        activatedSidebarPath = '';
-        const navigatedByRemote = Date.now() - remoteActionAt < 3000;
-        lastPath = path;
-        if (keepSidebarFocus) {
-            // 侧栏 tab 是通过遥控器确认键切换的：保留当前 tab 的焦点和焦点框，
-            // 不再等页面内容加载后把焦点自动移走。
-            pendingContentFocus = false;
-            pendingContentFocusUntil = 0;
-            if (navigatedByRemote) engaged = true;
-            overlayWasOpen = getOverlayRoots().length > 0;
-            scheduleEnsure(80);
-            return;
-        }
-        current = null;
-        clearRing();
-        pendingContentFocus = true;
-        pendingContentFocusUntil = Date.now() + (isDetailPage() ? 8000 : 3000);
-        // 详情页的内容焦点在路由切换后自动落到播放按钮；这次不要抢先滚动，
-        // 让页面按原本的滚动复位逻辑回到顶部。
-        skipNextFocusScroll = isDetailPage();
+    if (path === lastPath) return false;
+
+    preferRememberedOnSeasonReturn = lastPath.startsWith('/v/tv/episode/')
+        && path.startsWith('/v/tv/season/');
+    const previous = current;
+    const keepSidebarFocus = activatedSidebarPath === path
+        && !!previous
+        && previous.sidebar
+        && pathFromHref(previous.el.getAttribute('href')) === path;
+    activatedSidebarPath = '';
+    const navigatedByRemote = Date.now() - remoteActionAt < 3000;
+    lastPath = path;
+    if (keepSidebarFocus) {
+        // 侧栏 tab 是通过遥控器确认键切换的：保留当前 tab 的焦点和焦点框，
+        // 不再等页面内容加载后把焦点自动移走。
+        clearPendingContentFocus();
         if (navigatedByRemote) engaged = true;
         overlayWasOpen = getOverlayRoots().length > 0;
-        scheduleEnsure(80);
-        return;
+        scheduleEnsure(80, true);
+        return true;
     }
+    // 记录旧路由残留的主播放按钮，防止新详情页挂载前被旧按钮提前结束等待。
+    captureStalePrimaryElements();
+    current = null;
+    clearRing();
+    pendingContentFocus = true;
+    pendingContentFocusUntil = Date.now() + (isDetailPage() ? 8000 : 3000);
+    // 详情页的内容焦点在路由切换后自动落到播放按钮；这次不要抢先滚动，
+    // 让页面按原本的滚动复位逻辑回到顶部。
+    skipNextFocusScroll = isDetailPage();
+    if (navigatedByRemote) engaged = true;
+    overlayWasOpen = getOverlayRoots().length > 0;
+    scheduleEnsure(80, true);
+    return true;
+}
+
+function onDomMutation(): void {
+    if (handleRouteChangeIfNeeded()) return;
 
     const overlayOpen = getOverlayRoots().length > 0;
     if (overlayOpen !== overlayWasOpen) {
