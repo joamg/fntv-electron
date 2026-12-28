@@ -84,8 +84,8 @@ function injectTitleBar(): void {
         </div>
     `;
 
-    // 添加body顶部内边距
-    document.body.style.paddingTop = '10px';
+    // macOS 页面直接延伸到窗口顶部；留出顶边距会出现一条白色横条。
+    if (!isMac) document.body.style.paddingTop = '10px';
     // 防止出现双重滚动条
     document.documentElement.style.overflowY = 'hidden';
     document.body.appendChild(bar);
