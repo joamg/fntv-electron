@@ -1171,6 +1171,60 @@ function handleHome(): void {
     }
 }
 
+function extractSubtitleRowLabel(row: HTMLElement): string {
+    const ps = Array.from(row.querySelectorAll<HTMLElement>('p'));
+    const primary = collapseText(ps[0]?.textContent).replace(/\s*-\s*默认\s*$/, '');
+    if (!primary || primary === '关闭') return '关闭字幕';
+    const subSpans = ps[1]
+        ? Array.from(ps[1].querySelectorAll<HTMLElement>('span'))
+            .map(span => collapseText(span.textContent))
+            .filter(Boolean)
+        : [];
+    const customTitle = subSpans.length >= 2 ? subSpans.slice(1).join(' ') : '';
+    if (customTitle) return customTitle;
+    if (subSpans[0]) return `${primary} ${subSpans[0]}`;
+    return primary.endsWith('字幕') ? primary : `${primary}字幕`;
+}
+
+function findSubtitlePopover(): HTMLElement | null {
+    for (const pop of Array.from(document.querySelectorAll<HTMLElement>(HOVER_POPOVER_SELECTOR))) {
+        if (pop.closest('[data-fntv-remote-ui]')) continue;
+        const heading = collapseText(pop.querySelector('h3')?.textContent);
+        if (heading === '字幕') return pop;
+    }
+    return null;
+}
+
+function syncSubtitleTriggerLabel(explicitLabel?: string): void {
+    if (!isDetailPage()) return;
+    const trigger = (lastSubtitleTrigger && lastSubtitleTrigger.isConnected && isRendered(lastSubtitleTrigger))
+        ? lastSubtitleTrigger
+        : Array.from(document.querySelectorAll<HTMLElement>(SUBTITLE_TRIGGER_SELECTOR)).find(isRendered);
+    const span = trigger?.querySelector<HTMLElement>('span');
+    if (!span) return;
+
+    let label = explicitLabel || '';
+    if (!label) {
+        const pop = findSubtitlePopover();
+        if (!pop) return;
+        const activeRow = Array.from(pop.querySelectorAll<HTMLElement>('div.cursor-pointer')).find(row =>
+            row.querySelector('p[class*="semi-color-primary"]'),
+        );
+        if (!activeRow) return;
+        label = extractSubtitleRowLabel(activeRow);
+    }
+
+    if (!label) return;
+    if (span.textContent !== label) {
+        span.textContent = label;
+    }
+    span.title = label;
+    span.style.maxWidth = '220px';
+    span.style.overflow = 'hidden';
+    span.style.textOverflow = 'ellipsis';
+    span.style.whiteSpace = 'nowrap';
+}
+
 function clickPopoverItem(el: HTMLElement): void {
     // 详情页字幕 / 音轨弹层的外层 cursor:pointer 容器只绑了 hover 事件，真正的 React onClick
     // 在内层节点（如 div.flex.size-full.items-center）。由于 preload 开启了 contextIsolation，
@@ -1221,9 +1275,13 @@ function activateTarget(target: RemoteTarget): void {
         && target.el.closest(HOVER_POPOVER_SELECTOR)
         && !target.el.matches('button, a, [role="menuitem"], [role="option"]')
     ) {
+        const pop = target.el.closest(HOVER_POPOVER_SELECTOR);
+        const isSubtitlePopover = collapseText(pop?.querySelector('h3')?.textContent) === '字幕';
+        const chosenLabel = isSubtitlePopover ? extractSubtitleRowLabel(target.surface) : '';
         clickPopoverItem(target.el);
         // 详情页字幕 / 音轨弹层选中某一项后不会自动收起；延迟一拍等 React 状态更新完成后自动关闭并把焦点还给触发器。
         window.setTimeout(() => {
+            if (chosenLabel) syncSubtitleTriggerLabel(chosenLabel);
             const hoverRoots = getOverlayRoots().filter(root => root.matches(HOVER_POPOVER_SELECTOR));
             if (hoverRoots.length === 0) return;
             restoreOverlayTrigger = true;
@@ -1389,6 +1447,7 @@ function handleRouteChangeIfNeeded(): boolean {
 }
 
 function onDomMutation(): void {
+    syncSubtitleTriggerLabel();
     if (handleRouteChangeIfNeeded()) return;
 
     const overlayOpen = getOverlayRoots().length > 0;
@@ -1449,7 +1508,11 @@ function initRemoteNavigation(): void {
     window.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('scroll', scheduleTabFocusRingUpdate, true);
     window.addEventListener('resize', scheduleTabFocusRingUpdate);
-    new MutationObserver(onDomMutation).observe(document.body, { childList: true, subtree: true });
+    new MutationObserver(onDomMutation).observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+    });
 }
 
 registerHook(HookType.OnReady, initRemoteNavigation);

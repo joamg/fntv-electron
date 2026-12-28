@@ -143,3 +143,14 @@ test('detail hover popover items dispatch bubbling click on inner hit element an
     const closeBtnIdx = fnBody.indexOf('findCloseButton(roots)');
     assert.ok(hoverIdx >= 0 && closeBtnIdx > hoverIdx, 'HOVER_POPOVER_SELECTOR must run before findCloseButton(roots)');
 });
+
+test('detail subtitle trigger displays the selected subtitle title instead of generic language label', () => {
+    const code = fs.readFileSync(
+        path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
+        'utf8',
+    );
+    assert.match(code, /function extractSubtitleRowLabel\(row\)/);
+    assert.match(code, /function syncSubtitleTriggerLabel\(explicitLabel\)/);
+    assert.match(code, /semi-color-primary/);
+    assert.match(code, /function onDomMutation\(\)\s*\{\s*syncSubtitleTriggerLabel\(\);/);
+});
