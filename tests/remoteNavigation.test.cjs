@@ -34,7 +34,8 @@ test('mpv remote script uses unique temp path, cleans up, and guards duplicate e
     assert.match(code, /cleanupRemoteScript\(\)/);
     assert.match(code, /if\s*\(this\.hasExited\)\s*return;/);
     assert.match(code, /user-data\/uosc\/menu\/type/);
-    assert.match(code, /add_forced_key_binding\('MENU',\s*'fntv-remote-menu'/);
+    assert.match(code, /key = 'MENU', name = 'fntv-remote-menu'/);
+    assert.match(code, /key = '0x10', name = 'fntv-remote-menu-0x10'/);
     assert.match(code, /add_forced_key_binding\('F5',\s*'fntv-remote-toggle-ui'/);
     assert.match(code, /disable_playback_bindings\(\)/);
     assert.match(code, /enable_playback_bindings\(\)/);

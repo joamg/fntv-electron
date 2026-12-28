@@ -81,11 +81,25 @@ local PLAYBACK_BINDINGS = {
     { key = 'ESC', name = 'fntv-remote-esc', fn = function() mp.command('quit') end },
 }
 
-local MENU_BS_SECTION = 'fntv-remote-menu-bs'
+local MENU_KEYS = {
+    { key = 'MENU', name = 'fntv-remote-menu' },
+    -- macOS 的 kVK_ContextualMenu (0x6E) 不在 mpv 的 input_helper.swift 键表里，
+    -- 会退回到 NSEvent.charactersIgnoringModifiers 的 U+0010，在 mpv 里表现为 0x10。
+    -- 同时兼容 NSMenuFunctionKey (0xf735)。
+    { key = '0x10', name = 'fntv-remote-menu-0x10' },
+    { key = '0xf735', name = 'fntv-remote-menu-0xf735' },
+}
+local MENU_CLOSE_SECTION = 'fntv-remote-menu-close'
+local MENU_CLOSE_BINDINGS = table.concat({
+    'BS script-message-to uosc close-menu',
+    'MENU script-message-to uosc close-menu',
+    '0x10 script-message-to uosc close-menu',
+    '0xf735 script-message-to uosc close-menu',
+}, '\n')
 
 local function enable_playback_bindings()
     cancel_menu_bs_timer()
-    mp.commandv('disable-section', MENU_BS_SECTION)
+    mp.commandv('disable-section', MENU_CLOSE_SECTION)
     for _, b in ipairs(PLAYBACK_BINDINGS) do
         mp.add_forced_key_binding(b.key, b.name, b.fn, b.flags)
     end
@@ -99,14 +113,14 @@ local function disable_playback_bindings()
     end
     -- uosc 根菜单对 BS 只触发 back 回调而不会关闭；且 uosc 打开菜单后约 100ms 过渡内会注册
     -- input_forced_uosc。延迟 180ms 重新置顶独立 forced 分区，压过 uosc/menu-bs，
-    -- 让遥控器返回键在菜单内直接关闭菜单（子菜单仍可用左方向键返回上一级）。
+    -- 让遥控器返回键和菜单键在菜单内直接关闭菜单（子菜单仍可用左方向键返回上一级）。
     cancel_menu_bs_timer()
     menu_bs_timer = mp.add_timeout(0.18, function()
         menu_bs_timer = nil
         if not menu_open then return end
-        mp.commandv('disable-section', MENU_BS_SECTION)
-        mp.commandv('define-section', MENU_BS_SECTION, 'BS script-message-to uosc close-menu', 'force')
-        mp.commandv('enable-section', MENU_BS_SECTION, 'allow-hide-cursor+allow-vo-dragging')
+        mp.commandv('disable-section', MENU_CLOSE_SECTION)
+        mp.commandv('define-section', MENU_CLOSE_SECTION, MENU_CLOSE_BINDINGS, 'force')
+        mp.commandv('enable-section', MENU_CLOSE_SECTION, 'allow-hide-cursor+allow-vo-dragging')
     end)
 end
 
@@ -154,7 +168,9 @@ mp.observe_property('user-data/uosc/menu/type', 'native', function(_, value)
 end)
 
 enable_playback_bindings()
-mp.add_forced_key_binding('MENU', 'fntv-remote-menu', on_menu_key)
+for _, mk in ipairs(MENU_KEYS) do
+    mp.add_forced_key_binding(mk.key, mk.name, on_menu_key)
+end
 mp.add_forced_key_binding('F5', 'fntv-remote-toggle-ui', on_toggle_ui_key)
 `;
 
