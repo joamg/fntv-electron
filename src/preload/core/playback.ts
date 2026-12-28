@@ -88,8 +88,12 @@ export function getSelectedSourceIndex(): number {
     return 0;
 }
 
-export function sendPlayEvent(itemGuid: string, sourceIndex = 0): boolean {
-    const playData: PlayMovieData = { id: itemGuid, sourceIndex };
+export function sendPlayEvent(itemGuid: string, sourceIndex = 0, startFromBeginning = false): boolean {
+    const playData: PlayMovieData = {
+        id: itemGuid,
+        sourceIndex,
+        ...(startFromBeginning ? { startFromBeginning: true } : {}),
+    };
     ipcRenderer.send('play-movie', playData);
     return true;
 }

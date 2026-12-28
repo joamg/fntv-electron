@@ -14,6 +14,7 @@ export interface Logger {
 export interface PlayMovieData {
     id: string;
     sourceIndex: number; // 播放源
+    startFromBeginning?: boolean; // 忽略历史进度，从头开始播放
 }
 
 export interface LoginPageApi {

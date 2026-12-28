@@ -24,6 +24,7 @@ import { getAccessCookieHeader } from '../../../modules/fn_api/accessGrant';
 interface PlayRequest {
     id: string;
     sourceIndex: number; // 可选，播放源
+    startFromBeginning?: boolean; // 忽略历史进度，从头开始播放
 }
 
 // 全局播放器实例引用
@@ -256,7 +257,7 @@ async function handlePlayMovie(_event: IpcMainEvent, request: PlayRequest): Prom
     }
 }
 
-async function startPlayback({ id, sourceIndex }: PlayRequest): Promise<void> {
+async function startPlayback({ id, sourceIndex, startFromBeginning }: PlayRequest): Promise<void> {
     log.info('Play movie event received id:', id, ' index:', sourceIndex);
 
     const config = fnConfig.readConfig();
@@ -335,6 +336,9 @@ async function startPlayback({ id, sourceIndex }: PlayRequest): Promise<void> {
     const currentIndex = playList.findIndex(item => item.itemGuid === itemGuid);
     if (currentIndex < 0) {
         throw new Error('当前播放项不在生成的播放列表中');
+    }
+    if (startFromBeginning) {
+        playList[currentIndex].ts = 0;
     }
 
     const session = await registerPlaybackSession(getProxySecret(), {

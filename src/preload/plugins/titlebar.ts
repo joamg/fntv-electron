@@ -9,6 +9,7 @@ function injectTitleBar(): void {
     if (document.getElementById('custom-titlebar')) return;
 
     const isMac = process.platform === 'darwin';
+    const backdropFilter = isMac ? '' : 'backdrop-filter: blur(12px)!important;';
 
     const bar = document.createElement('div');
     bar.id = 'custom-titlebar';
@@ -16,7 +17,7 @@ function injectTitleBar(): void {
         height:32px;
         width:100vw;
         background:rgba(255,255,255,0)!important;
-        backdrop-filter: blur(12px)!important;
+        ${backdropFilter}
         -webkit-app-region:drag;
         position:fixed;
         top:0;

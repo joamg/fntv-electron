@@ -75,6 +75,8 @@ function handlePointerUp(event: PointerEvent): void {
 }
 
 function handleClick(event: MouseEvent): void {
+    if (handleContinueMenuClick(event)) return;
+
     const button = findManagedPlayButton(event.target);
     if (!button) return;
 
@@ -85,6 +87,54 @@ function handleClick(event: MouseEvent): void {
     }
 
     playManagedButton(button);
+}
+
+function handleContinueMenuClick(event: MouseEvent): boolean {
+    if (!(event.target instanceof Element)) return false;
+
+    const menuItem = event.target.closest<HTMLElement>('.semi-dropdown-item[role="menuitem"]');
+    if (!menuItem) return false;
+
+    const label = (menuItem.textContent || '').replace(/\s+/g, '');
+    if (label !== '继续播放' && label !== '从头开始播放') return false;
+
+    const menuId = menuItem.closest<HTMLElement>('.semi-dropdown-wrapper')?.id;
+    if (!menuId) return false;
+    const trigger = document.querySelector<HTMLElement>(
+        `[aria-haspopup="true"][aria-describedby="${CSS.escape(menuId)}"]`
+    );
+    if (!trigger || !trigger.closest('.continue-card-root')) return false;
+
+    const itemGuid = findItemGuid(trigger);
+    if (!itemGuid) return false;
+
+    suppressNativePlayback(event);
+    sendPlayEvent(itemGuid, 0, label === '从头开始播放');
+
+    // 阻止原生菜单点击后，模拟一次页面空白处的点击来收起菜单。
+    // 只调用 trigger.click() 不会关闭这个 Semi Dropdown。
+    setTimeout(() => {
+        if (!trigger.isConnected || trigger.getAttribute('aria-expanded') !== 'true') return;
+        const init: MouseEventInit = {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            clientX: 700,
+            clientY: 60,
+        };
+        const pointerInit: PointerEventInit = {
+            ...init,
+            pointerId: 1,
+            pointerType: 'mouse',
+            button: 0,
+        };
+        document.body.dispatchEvent(new PointerEvent('pointerdown', pointerInit));
+        document.body.dispatchEvent(new MouseEvent('mousedown', init));
+        document.body.dispatchEvent(new PointerEvent('pointerup', pointerInit));
+        document.body.dispatchEvent(new MouseEvent('mouseup', init));
+        document.body.dispatchEvent(new MouseEvent('click', init));
+    }, 0);
+    return true;
 }
 
 async function setupDelegatedPlayHandler(): Promise<void> {
