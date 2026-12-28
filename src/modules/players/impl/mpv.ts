@@ -16,19 +16,40 @@ import { PlayerFactory } from '../factory';
 import log from '../../logger';
 import NodeMpv, { TimePosition } from 'node-mpv-2';
 
-const REMOTE_OK_SCRIPT = `
--- 小米遥控器 OK 键：单击暂停 / 继续，350ms 内双击切换全屏。
--- 延迟单击是为了区分双击，避免切换全屏时顺带暂停。
+const REMOTE_CONTROL_SCRIPT = `
+-- macOS 小米蓝牙遥控器 MPV 键位控制（配合 uosc）：
+-- 1. 菜单键（MENU）：打开 / 关闭可遥控操作的 uosc 功能菜单，并同步显示底部进度与控制栏。
+-- 2. 语音键（F5）：单独切换底部进度条与控制栏的常驻显示 / 隐藏。
+-- 3. 菜单打开时，自动让出方向键 / OK / 返回给 uosc 菜单导航，避免误触发暂停或退出播放；
+--    菜单关闭后自动恢复播放控制，并收起由菜单联动打开的控制栏。
 local mp = require 'mp'
+
 local DOUBLE_PRESS_INTERVAL = 0.35
+local UI_ELEMENTS = 'timeline,controls,volume,top_bar'
+
 local pending_single = nil
 local last_press_at = nil
+local menu_bs_timer = nil
+local menu_open = false
+local ui_pinned = false
+local ui_shown_by_menu = false
 
 local function cancel_single()
     if pending_single then
         pending_single:kill()
         pending_single = nil
     end
+end
+
+local function cancel_menu_bs_timer()
+    if menu_bs_timer then
+        menu_bs_timer:kill()
+        menu_bs_timer = nil
+    end
+end
+
+local function set_ui_visible(visible)
+    mp.commandv('script-message-to', 'uosc', 'set-min-visibility', visible and '1' or '0', UI_ELEMENTS)
 end
 
 local function on_ok()
@@ -49,8 +70,92 @@ local function on_ok()
     end)
 end
 
-mp.add_forced_key_binding('ENTER', 'fntv-remote-ok', on_ok)
-mp.add_forced_key_binding('KP_ENTER', 'fntv-remote-kp-ok', on_ok)
+local PLAYBACK_BINDINGS = {
+    { key = 'ENTER', name = 'fntv-remote-ok', fn = on_ok },
+    { key = 'KP_ENTER', name = 'fntv-remote-kp-ok', fn = on_ok },
+    { key = 'LEFT', name = 'fntv-remote-left', fn = function() mp.command('seek -10') end, flags = { repeatable = true } },
+    { key = 'RIGHT', name = 'fntv-remote-right', fn = function() mp.command('seek 10') end, flags = { repeatable = true } },
+    { key = 'UP', name = 'fntv-remote-up', fn = function() mp.command('add volume 5') end, flags = { repeatable = true } },
+    { key = 'DOWN', name = 'fntv-remote-down', fn = function() mp.command('add volume -5') end, flags = { repeatable = true } },
+    { key = 'BS', name = 'fntv-remote-bs', fn = function() mp.command('quit') end },
+    { key = 'ESC', name = 'fntv-remote-esc', fn = function() mp.command('quit') end },
+}
+
+local MENU_BS_SECTION = 'fntv-remote-menu-bs'
+
+local function enable_playback_bindings()
+    cancel_menu_bs_timer()
+    mp.commandv('disable-section', MENU_BS_SECTION)
+    for _, b in ipairs(PLAYBACK_BINDINGS) do
+        mp.add_forced_key_binding(b.key, b.name, b.fn, b.flags)
+    end
+end
+
+local function disable_playback_bindings()
+    cancel_single()
+    last_press_at = nil
+    for _, b in ipairs(PLAYBACK_BINDINGS) do
+        mp.remove_key_binding(b.name)
+    end
+    -- uosc 根菜单对 BS 只触发 back 回调而不会关闭；且 uosc 打开菜单后约 100ms 过渡内会注册
+    -- input_forced_uosc。延迟 180ms 重新置顶独立 forced 分区，压过 uosc/menu-bs，
+    -- 让遥控器返回键在菜单内直接关闭菜单（子菜单仍可用左方向键返回上一级）。
+    cancel_menu_bs_timer()
+    menu_bs_timer = mp.add_timeout(0.18, function()
+        menu_bs_timer = nil
+        if not menu_open then return end
+        mp.commandv('disable-section', MENU_BS_SECTION)
+        mp.commandv('define-section', MENU_BS_SECTION, 'BS script-message-to uosc close-menu', 'force')
+        mp.commandv('enable-section', MENU_BS_SECTION, 'allow-hide-cursor+allow-vo-dragging')
+    end)
+end
+
+local function on_menu_key()
+    cancel_single()
+    last_press_at = nil
+    local cur = mp.get_property_native('user-data/uosc/menu/type')
+    if cur ~= nil and cur ~= '' then
+        mp.commandv('script-message-to', 'uosc', 'close-menu')
+    else
+        mp.commandv('script-binding', 'uosc/menu')
+    end
+end
+
+local function on_toggle_ui_key()
+    if ui_pinned then
+        ui_pinned = false
+        ui_shown_by_menu = false
+        set_ui_visible(false)
+    else
+        ui_pinned = true
+        set_ui_visible(true)
+    end
+end
+
+mp.observe_property('user-data/uosc/menu/type', 'native', function(_, value)
+    local is_open = value ~= nil and value ~= ''
+    if is_open == menu_open then
+        return
+    end
+    menu_open = is_open
+    if menu_open then
+        disable_playback_bindings()
+        if not ui_pinned then
+            ui_shown_by_menu = true
+            set_ui_visible(true)
+        end
+    else
+        enable_playback_bindings()
+        if ui_shown_by_menu and not ui_pinned then
+            ui_shown_by_menu = false
+            set_ui_visible(false)
+        end
+    end
+end)
+
+enable_playback_bindings()
+mp.add_forced_key_binding('MENU', 'fntv-remote-menu', on_menu_key)
+mp.add_forced_key_binding('F5', 'fntv-remote-toggle-ui', on_toggle_ui_key)
 `;
 
 export class MpvPlayer extends BasePlayer {
@@ -95,7 +200,7 @@ export class MpvPlayer extends BasePlayer {
             if (process.platform === 'darwin') {
                 this.cleanupRemoteScript();
                 this.remoteScriptPath = path.join(os.tmpdir(), `fntv-mpv-remote-ok-${process.pid}-${Date.now()}.lua`);
-                await fs.promises.writeFile(this.remoteScriptPath, REMOTE_OK_SCRIPT, 'utf-8');
+                await fs.promises.writeFile(this.remoteScriptPath, REMOTE_CONTROL_SCRIPT, 'utf-8');
                 mpvArgs.push(`--script=${this.remoteScriptPath}`);
             }
 
@@ -111,9 +216,6 @@ export class MpvPlayer extends BasePlayer {
 
             // 启动 MPV 并加载媒体
             await this.mpvInstance.start()
-
-            // macOS 上 mpv 是独立窗口；遥控器按键会先进入 mpv，因此在播放器内注册遥控键位。
-            await this.setupRemoteKeybindings();
 
             // 将所有的infos按顺序加入播放列表，并且播放第pos个视频
             await this.loadPlaylistItems(infos, pos);
@@ -132,33 +234,6 @@ export class MpvPlayer extends BasePlayer {
             };
             this.emitEvent(EventType.ERROR, errorEvent);
             return false;
-        }
-    }
-
-    /**
-     * 为 macOS 上的小米蓝牙遥控器注册播放器内按键。
-     * 遥控器在系统里表现为键盘，mpv 获得焦点时页面收不到这些按键，所以需要交给 mpv 自己处理。
-     */
-    private async setupRemoteKeybindings(): Promise<void> {
-        if (!this.mpvInstance || process.platform !== 'darwin') return;
-
-        const bindings: Array<[string, string]> = [
-            ['LEFT', 'seek -10'],
-            ['RIGHT', 'seek 10'],
-            ['UP', 'add volume 5'],
-            ['DOWN', 'add volume -5'],
-            ['BS', 'quit'],
-            ['ESC', 'quit'],
-        ];
-
-        const results = await Promise.allSettled(bindings.map(([key, action]) =>
-            this.mpvInstance!.command('keybind', [key, action])
-        ));
-        for (let i = 0; i < results.length; i++) {
-            const result = results[i];
-            if (result.status === 'rejected') {
-                log.warn(`设置 mpv 遥控键位 ${bindings[i][0]} 失败:`, result.reason);
-            }
         }
     }
 
