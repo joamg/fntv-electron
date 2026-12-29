@@ -188,3 +188,14 @@ test('filter panels, toolbar pills, inputs, static audio labels, carousel arrows
     assert.match(code, /computed\.position\s*===\s*['"]static['"]/);
     assert.match(code, /if\s*\(candidates\[0\]\.overlay\)\s*\{[\s\S]{0,260}ra\.top\s*-\s*rb\.top/);
 });
+
+test('returning from an episode page to season page scrolls remembered episode card into view', () => {
+    const code = fs.readFileSync(
+        path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
+        'utf8',
+    );
+    assert.match(code, /skipNextFocusScroll\s*=\s*isDetailPage\(\)\s*&&\s*!preferRememberedOnSeasonReturn/);
+    assert.match(code, /const episodesMounted\s*=\s*candidates\.some\(isSeasonEpisodeItem\)/);
+    assert.match(code, /if\s*\(restoredSeasonReturn\)\s*\{/);
+    assert.match(code, /restoredSurface\.scrollIntoView\(/);
+});

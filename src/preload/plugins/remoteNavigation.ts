@@ -642,6 +642,7 @@ function captureStalePrimaryElements(): void {
 function clearPendingContentFocus(): void {
     pendingContentFocus = false;
     pendingContentFocusUntil = 0;
+    preferRememberedOnSeasonReturn = false;
     stalePrimaryLabels.clear();
 }
 
@@ -706,8 +707,10 @@ function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
         const match = remembered ? candidates.find(item => item.key === remembered) : null;
         if (match) return match;
         // 选集卡片可能比季页头部的主按钮晚挂载。等待期间不要退回到主按钮，
-        // 否则不仅会抢走焦点，还会把原来记住的选集卡片覆盖掉。
-        if (pendingContentFocus && Date.now() < pendingContentFocusUntil) return null;
+        // 否则不仅会抢走焦点，还会把原来记住的选集卡片覆盖掉；但若选集已挂载却不在当前分段，
+        // 则立刻放行回落，避免 8 秒无焦点。
+        const episodesMounted = candidates.some(isSeasonEpisodeItem);
+        if (!episodesMounted && pendingContentFocus && Date.now() < pendingContentFocusUntil) return null;
     }
 
     // 详情页的播放按钮（含剧集「播放第1集」等）是主操作，必须比页内记忆和海报卡片优先。
@@ -831,6 +834,7 @@ function setCurrent(target: RemoteTarget): void {
     }
     skipNextFocusScroll = false;
     updateTabFocusRing();
+    scheduleTabFocusRingUpdate();
 }
 
 function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
@@ -841,6 +845,7 @@ function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
             || null;
     }
     if (!target) target = pickDefault(candidates);
+    let restoredSeasonReturn = false;
     // 路由切换后，页面内容（海报/播放按钮）可能晚于侧栏加载；
     // 详情页（含剧集）优先等待主播放按钮出现，不要被先渲染出的海报卡片提前锁住焦点。
     if (pendingContentFocus && Date.now() < pendingContentFocusUntil && engaged && candidates.length > 0 && !candidates[0].overlay) {
@@ -862,6 +867,7 @@ function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
         const settled = detail
             ? (preferredIsPrimary || preferredIsSeasonReturnCard)
             : (!!preferred && isContentTarget(preferred));
+        restoredSeasonReturn = preferredIsSeasonReturnCard;
         if (settled) clearPendingContentFocus();
     } else if (pendingContentFocus && Date.now() >= pendingContentFocusUntil) {
         clearPendingContentFocus();
@@ -873,6 +879,28 @@ function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
         return null;
     }
     setCurrent(target);
+    if (restoredSeasonReturn) {
+        // 从单集返回季页后，页面自身的轮播复位可能晚于首帧执行并把目标选集（如第 7 集）挤出视口，
+        // 导致视口焦点框被隐藏。延迟复检并在滚出视野时重新滚入居中并刷新焦点框。
+        const restoredSurface = target.surface;
+        for (const delay of [120, 350, 700]) {
+            window.setTimeout(() => {
+                if (!engaged || focusedSurface !== restoredSurface || !restoredSurface.isConnected) return;
+                const rect = restoredSurface.getBoundingClientRect();
+                const scroller = getHorizontalScroller(restoredSurface);
+                const outOfView = rect.bottom <= 0
+                    || rect.top >= window.innerHeight
+                    || rect.right <= 0
+                    || rect.left >= window.innerWidth
+                    || !isHorizontallyVisibleInScroller(rect, scroller);
+                if (outOfView) {
+                    const inlineMode = scroller ? 'center' : 'nearest';
+                    restoredSurface.scrollIntoView({ block: 'nearest', inline: inlineMode, behavior: 'auto' });
+                }
+                updateTabFocusRing();
+            }, delay);
+        }
+    }
     return target;
 }
 
@@ -1764,8 +1792,9 @@ function handleRouteChangeIfNeeded(): boolean {
     pendingContentFocus = true;
     pendingContentFocusUntil = Date.now() + (isDetailPage() ? 8000 : 3000);
     // 详情页的内容焦点在路由切换后自动落到播放按钮；这次不要抢先滚动，
-    // 让页面按原本的滚动复位逻辑回到顶部。
-    skipNextFocusScroll = isDetailPage();
+    // 让页面按原本的滚动复位逻辑回到顶部。但从单集返回季页恢复选集卡片时必须允许滚入视野，
+    // 否则第 7 集等右侧卡片会留在视口外并隐藏焦点框。
+    skipNextFocusScroll = isDetailPage() && !preferRememberedOnSeasonReturn;
     if (navigatedByRemote) engaged = true;
     overlayWasOpen = getOverlayRoots().length > 0;
     scheduleEnsure(80, true);
