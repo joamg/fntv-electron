@@ -974,8 +974,20 @@ function pickInDetailDirection(currentTarget: RemoteTarget, candidates: RemoteTa
             })[0] || null;
     }
 
-    // 侧栏上下移动沿用常规几何导航
-    if (currentTarget.sidebar) return null;
+    // 侧栏上下移动限制在侧栏内；在侧栏最左侧按 ← 保持在侧栏，避免跳进被侧栏遮住的水平滚动卡片。
+    if (currentTarget.sidebar) {
+        if (direction === 'left') return null;
+        const sidebars = candidates.filter(c => c.sidebar && c.el !== currentTarget.el);
+        const filtered = direction === 'up'
+            ? sidebars.filter(c => c.surface.getBoundingClientRect().bottom <= origin.top + 4)
+            : sidebars.filter(c => c.surface.getBoundingClientRect().top >= origin.bottom - 4);
+        if (filtered.length === 0) return null;
+        return filtered.sort((a, b) => {
+            const ra = a.surface.getBoundingClientRect();
+            const rb = b.surface.getBoundingClientRect();
+            return direction === 'up' ? rb.bottom - ra.bottom : ra.top - rb.top;
+        })[0] || null;
+    }
 
     if (direction === 'left' || direction === 'right') {
         // 1. 水平滚动容器（剧集 / 演职人员）内左右移动：严格留在同一容器内（允许滚入视口外卡片）
@@ -1053,8 +1065,10 @@ function pickInDetailDirection(currentTarget: RemoteTarget, candidates: RemoteTa
             return r.top >= headerBottom - 4;
         });
         if (below.length === 0) return null;
-        const minTop = Math.min(...below.map(c => c.surface.getBoundingClientRect().top));
-        const nextRow = below.filter(c => c.surface.getBoundingClientRect().top <= minTop + 36);
+        const anchor = below.reduce((best, c) =>
+            c.surface.getBoundingClientRect().top < best.surface.getBoundingClientRect().top ? c : best);
+        const anchorRect = anchor.surface.getBoundingClientRect();
+        const nextRow = below.filter(c => rowsOverlapVertically(anchorRect, c.surface.getBoundingClientRect()));
         return pickNearestHorizontal(originX, nextRow);
     }
 
@@ -1070,8 +1084,10 @@ function pickInDetailDirection(currentTarget: RemoteTarget, candidates: RemoteTa
         const above = contentPool.filter(c => c.surface.getBoundingClientRect().bottom <= origin.top + 4);
         if (above.length > 0) {
             // 优先回到离当前行最近的上方内容行（即使该行滚动到顶栏后方，setCurrent 会自动滚回视野）
-            const maxBottom = Math.max(...above.map(c => c.surface.getBoundingClientRect().bottom));
-            const prevRow = above.filter(c => c.surface.getBoundingClientRect().bottom >= maxBottom - 36);
+            const anchor = above.reduce((best, c) =>
+                c.surface.getBoundingClientRect().bottom > best.surface.getBoundingClientRect().bottom ? c : best);
+            const anchorRect = anchor.surface.getBoundingClientRect();
+            const prevRow = above.filter(c => rowsOverlapVertically(anchorRect, c.surface.getBoundingClientRect()));
             return pickNearestHorizontal(originX, prevRow);
         }
         const headers = candidates.filter(c => !c.overlay && isHeader(c));
@@ -1080,8 +1096,10 @@ function pickInDetailDirection(currentTarget: RemoteTarget, candidates: RemoteTa
 
     const below = contentPool.filter(c => c.surface.getBoundingClientRect().top >= origin.bottom - 4);
     if (below.length > 0) {
-        const minTop = Math.min(...below.map(c => c.surface.getBoundingClientRect().top));
-        const nextRow = below.filter(c => c.surface.getBoundingClientRect().top <= minTop + 36);
+        const anchor = below.reduce((best, c) =>
+            c.surface.getBoundingClientRect().top < best.surface.getBoundingClientRect().top ? c : best);
+        const anchorRect = anchor.surface.getBoundingClientRect();
+        const nextRow = below.filter(c => rowsOverlapVertically(anchorRect, c.surface.getBoundingClientRect()));
         return pickNearestHorizontal(originX, nextRow);
     }
     return null;
@@ -1137,13 +1155,7 @@ function pickInDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[]
 
     // 详情页（电影 / 剧集季 / 单集）启用按行与水平滚动容器约束的走焦，避免斜跳、死循环和跳到视口外卡片。
     if (isDetailPage() && !candidates[0]?.overlay) {
-        if (!currentTarget.sidebar) {
-            return pickInDetailDirection(currentTarget, candidates, direction);
-        }
-        if (direction === 'right') {
-            const entered = pickInDetailDirection(currentTarget, candidates, direction);
-            if (entered) return entered;
-        }
+        return pickInDetailDirection(currentTarget, candidates, direction);
     }
 
     // 首页「影视」这类分区标题位于海报行上方。只有最左侧海报能靠几何位置摸到标题，
