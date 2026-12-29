@@ -203,3 +203,32 @@ test('returning from an episode page to season page scrolls remembered episode c
     assert.match(code, /scroller\.scrollTo\(\{\s*left:\s*nudge,\s*behavior:\s*['"]auto['"]\s*\}\)/);
     assert.match(code, /match\.surface\.scrollIntoView\(/);
 });
+
+test('windows remote support excludes custom titlebar buttons, suppresses native context menu, and binds MPV BACK/SEARCH', () => {
+    const navCode = fs.readFileSync(
+        path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
+        'utf8',
+    );
+    assert.match(navCode, /root\.closest\('\[data-fntv-remote-ui\]'\)\s*\|\|\s*root\.closest\('#custom-titlebar'\)/);
+    assert.match(navCode, /el\.closest\('\[data-fntv-remote-ui\]'\)\s*\|\|\s*el\.closest\('#custom-titlebar'\)/);
+    assert.match(navCode, /case 'GoBack':/);
+    assert.match(navCode, /case 'BrowserSearch':/);
+    assert.match(navCode, /addEventListener\('contextmenu'/);
+    assert.doesNotMatch(navCode, /音量键由 macOS 系统处理/);
+
+    const mpvCode = fs.readFileSync(
+        path.join(root, 'dest', 'modules', 'players', 'impl', 'mpv.js'),
+        'utf8',
+    );
+    assert.match(mpvCode, /key = 'BACK', name = 'fntv-remote-back'/);
+    assert.match(mpvCode, /key = 'BACK', name = 'fntv-remote-bar-back'/);
+    assert.match(mpvCode, /key = 'SEARCH', name = 'fntv-remote-search'/);
+    assert.match(mpvCode, /BACK script-message-to uosc close-menu/);
+    assert.match(mpvCode, /process\.platform === 'darwin' \|\| process\.platform === 'win32'/);
+
+    const mediaCode = fs.readFileSync(
+        path.join(root, 'dest', 'main', 'handlers', 'plugins', 'media.js'),
+        'utf8',
+    );
+    assert.match(mediaCode, /if \(process\.platform === 'win32'\)\s*mainWindow\.moveTop\(\);/);
+});

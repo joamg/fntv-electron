@@ -130,6 +130,7 @@ function focusMainWindowAfterPlayback(): void {
     if (mainWindow.isMinimized()) mainWindow.restore();
     if (!mainWindow.isVisible()) mainWindow.show();
     if (process.platform === 'darwin') app.focus({ steal: true });
+    if (process.platform === 'win32') mainWindow.moveTop();
     mainWindow.focus();
 }
 

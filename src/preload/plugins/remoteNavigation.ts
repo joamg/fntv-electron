@@ -102,6 +102,7 @@ let skipNextFocusScroll = false;
 let lastSubtitleTrigger: HTMLElement | null = null;
 let lastOverlayTrigger: HTMLElement | null = null;
 let restoreOverlayTrigger = false;
+let remoteMenuKeyAt = 0;
 let tabRingRafId: number | null = null;
 const viewportRingSurfaces = new WeakSet<HTMLElement>();
 const lastFocusByPath = new Map<string, string>();
@@ -377,7 +378,7 @@ function createUi(): void {
         <div class="fntv-remote-row"><span class="fntv-remote-key">上下</span><span class="fntv-remote-desc">减小 / 增大音量</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">菜单 / 语音</span><span class="fntv-remote-desc">显示 / 隐藏底部操作栏（开启方向键走焦）</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">关闭子菜单、收起操作栏或退出播放</span></div>
-        <div class="fntv-remote-foot">音量键由 macOS 系统处理 · 按任意键关闭</div>
+        <div class="fntv-remote-foot">音量键由系统处理 · 按任意键关闭</div>
     `;
     document.body.appendChild(help);
 
@@ -556,7 +557,7 @@ function collectCandidates(): RemoteTarget[] {
 
     // 海报 / 继续观看卡片：整张卡片是一个焦点，避免把同一卡片的图片链接和标题链接当成两个目标。
     for (const card of Array.from(document.querySelectorAll<HTMLElement>(CARD_SELECTOR))) {
-        if (!inScope(card) || !isRendered(card)) continue;
+        if (!inScope(card) || !isRendered(card) || card.closest('#custom-titlebar')) continue;
         const anchors = Array.from(card.querySelectorAll<HTMLElement>('a[href]')).filter(anchor => {
             const rect = anchor.getBoundingClientRect();
             return rect.width >= 2 && rect.height >= 2;
@@ -573,7 +574,7 @@ function collectCandidates(): RemoteTarget[] {
     // 演职人员卡片的链接只包住 90px 的头像，整张卡是 120x145；
     // 用整张卡作为焦点表面，焦点框才能同时包住头像、姓名和角色。
     for (const card of Array.from(document.querySelectorAll<HTMLElement>(CAST_CARD_SELECTOR))) {
-        if (!inScope(card) || !isRendered(card)) continue;
+        if (!inScope(card) || !isRendered(card) || card.closest('#custom-titlebar')) continue;
         const anchor = card.querySelector<HTMLElement>('a[href]');
         if (anchor && isRendered(anchor)) add(anchor, card);
     }
@@ -590,7 +591,7 @@ function collectCandidates(): RemoteTarget[] {
     for (const root of pointerRoots) {
         if (!inScope(root) || !isUsable(root)) continue;
         if (root.closest(CARD_SELECTOR) || root.closest(CAST_CARD_SELECTOR)) continue;
-        if (root.closest('[data-fntv-remote-ui]')) continue;
+        if (root.closest('[data-fntv-remote-ui]') || root.closest('#custom-titlebar')) continue;
         // 这些由下面已有的专用候选逻辑处理，避免重复。
         if (root.matches(INTERACTIVE_SELECTOR) || root.matches(TOOLBAR_PILL_SELECTOR)) continue;
         // 跳过横向轮播两侧的纯鼠标翻页图标按钮。
@@ -615,7 +616,7 @@ function collectCandidates(): RemoteTarget[] {
         if (el.tagName === 'BUTTON' && el.querySelector('a[href]')) continue;
         if (claimedPointerRoots.some(root => root.contains(el))) continue;
         if (el.closest(CARD_SELECTOR)) continue; // 已由上面的整卡焦点代表
-        if (el.closest('[data-fntv-remote-ui]')) continue;
+        if (el.closest('[data-fntv-remote-ui]') || el.closest('#custom-titlebar')) continue;
         if (el instanceof HTMLAnchorElement && (!el.getAttribute('href') || el.getAttribute('href') === '#')) continue;
         add(el, el);
     }
@@ -623,7 +624,7 @@ function collectCandidates(): RemoteTarget[] {
     // 筛选 / 收藏时间 / 添加日期 / 布局：外框是不可聚焦的 DIV，将内部文字节点作为激活目标。
     for (const pill of Array.from(document.querySelectorAll<HTMLElement>(TOOLBAR_PILL_SELECTOR))) {
         if (!inScope(pill) || !isRendered(pill)) continue;
-        if (pill.closest(CARD_SELECTOR) || pill.closest('[data-fntv-remote-ui]')) continue;
+        if (pill.closest(CARD_SELECTOR) || pill.closest('[data-fntv-remote-ui]') || pill.closest('#custom-titlebar')) continue;
         add(toolbarClickTarget(pill), pill);
     }
 
@@ -1735,14 +1736,18 @@ function mapKey(event: KeyboardEvent): RemoteCommand | null {
         case 'Enter': return 'enter';
         case 'Backspace':
         case 'Escape':
-        case 'BrowserBack': return 'back';
+        case 'BrowserBack':
+        case 'GoBack': return 'back';
         case 'Home':
         case 'BrowserHome':
-        case '`': return 'home'; // 小米遥控器 TV 键在 macOS 上对应反引号键
+        case '`': return 'home'; // 小米遥控器 TV 键在 macOS 上对应反引号键，Windows 上为 BrowserHome
         case 'ContextMenu':
         case 'Apps':
-        case 'F5': return 'help'; // 语音键在 macOS 上表现为 F5
-        default: return null;
+        case 'BrowserSearch':
+        case 'F5': return 'help'; // 语音键在 macOS 上为 F5，Windows 上可能为 BrowserSearch / F5；菜单键为 ContextMenu
+        default:
+            if (event.code === 'ContextMenu') return 'help';
+            return null;
     }
 }
 
@@ -1773,13 +1778,15 @@ function onKeyDown(event: KeyboardEvent): void {
         }
         if (command === 'down') {
             consume(event);
-            (document.activeElement as HTMLInputElement).blur();
+            const searchInput = document.activeElement as HTMLInputElement;
+            const searchBottom = searchInput.getBoundingClientRect().bottom;
+            searchInput.blur();
             engaged = true;
             showHintOnce();
             current = null;
             const candidates = collectCandidates();
             const below = candidates
-                .filter(c => !c.sidebar && !isSearchInput(c.el) && c.surface.getBoundingClientRect().top >= 60)
+                .filter(c => !c.sidebar && !isSearchInput(c.el) && c.surface.getBoundingClientRect().top >= searchBottom + 4)
                 .sort((a, b) => {
                     const ra = a.surface.getBoundingClientRect();
                     const rb = b.surface.getBoundingClientRect();
@@ -1838,6 +1845,9 @@ function onKeyDown(event: KeyboardEvent): void {
             handleHome();
             break;
         case 'help':
+            if (event.key === 'ContextMenu' || event.key === 'Apps' || event.code === 'ContextMenu') {
+                remoteMenuKeyAt = Date.now();
+            }
             setHelpOpen(true);
             break;
     }
@@ -1982,6 +1992,13 @@ function initRemoteNavigation(): void {
     overlayWasOpen = getOverlayRoots().length > 0;
 
     document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('contextmenu', event => {
+        // Windows 按遥控器菜单键（ContextMenu / VK_APPS）后可能仍触发浏览器原生右键菜单，这里拦截掉。
+        if (helpOpen || Date.now() - remoteMenuKeyAt < 350) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }, true);
     window.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('scroll', scheduleTabFocusRingUpdate, true);
     window.addEventListener('resize', scheduleTabFocusRingUpdate);

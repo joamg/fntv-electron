@@ -17,9 +17,9 @@ import log from '../../logger';
 import NodeMpv, { TimePosition } from 'node-mpv-2';
 
 export const REMOTE_CONTROL_SCRIPT = `
--- macOS 小米蓝牙遥控器 MPV 键位控制（配合 uosc）：
--- 1. 菜单键（MENU / 0x10 / 0xf735）与语音键（F5）：显示 / 隐藏底部进度条及操作栏，并启用方向键走焦。
--- 2. 操作栏隐藏时：OK 单击暂停/播放、双击（350ms 内）切换全屏；左右快退/快进 10 秒；上下调音量；返回退出播放。
+-- macOS / Windows 小米蓝牙遥控器 MPV 键位控制（配合 uosc）：
+-- 1. 菜单键（MENU / 0x10 / 0xf735）与语音键（F5 / SEARCH）：显示 / 隐藏底部进度条及操作栏，并启用方向键走焦。
+-- 2. 操作栏隐藏时：OK 单击暂停/播放、双击（350ms 内）切换全屏；左右快退/快进 10 秒；上下调音量；返回（BS / ESC / BACK）退出播放。
 -- 3. 操作栏显示时：左右在操作按钮间走焦，下切换到进度条（进度条上左右快退/快进、确定暂停/播放、上返回按钮行），
 --    确定执行当前聚焦按钮（倍速按钮支持确定进入调节模式）；再按菜单键或返回键收起操作栏。
 -- 4. 若打开了 uosc 弹出子菜单（如菜单/字幕/音轨/弹幕/播放列表），自动让出方向键/OK 给子菜单，
@@ -81,6 +81,8 @@ local PLAYBACK_BINDINGS = {
     { key = 'DOWN', name = 'fntv-remote-down', fn = function() mp.command('add volume -5') end, flags = { repeatable = true } },
     { key = 'BS', name = 'fntv-remote-bs', fn = on_playback_back },
     { key = 'ESC', name = 'fntv-remote-esc', fn = on_playback_back },
+    -- Windows 小米遥控器返回键（VK_BROWSER_BACK）在 mpv 中映射为 BACK
+    { key = 'BACK', name = 'fntv-remote-back', fn = on_playback_back },
 }
 
 local BAR_NAV_BINDINGS = {
@@ -92,10 +94,13 @@ local BAR_NAV_BINDINGS = {
     { key = 'DOWN', name = 'fntv-remote-bar-down', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-move', 'down') end, flags = { repeatable = true } },
     { key = 'BS', name = 'fntv-remote-bar-bs', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-back') end },
     { key = 'ESC', name = 'fntv-remote-bar-esc', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-back') end },
+    { key = 'BACK', name = 'fntv-remote-bar-back', fn = function() mp.commandv('script-message-to', 'uosc', 'remote-focus-back') end },
 }
 
 local MENU_KEYS = {
     { key = 'MENU', name = 'fntv-remote-menu' },
+    -- Windows 小米遥控器语音键（VK_BROWSER_SEARCH）在 mpv 中映射为 SEARCH
+    { key = 'SEARCH', name = 'fntv-remote-search' },
     -- macOS 的 kVK_ContextualMenu (0x6E) 不在 mpv 的 input_helper.swift 键表里，
     -- 会退回到 NSEvent.charactersIgnoringModifiers 的 U+0010，在 mpv 里表现为 0x10。
     -- 同时兼容 NSMenuFunctionKey (0xf735)。
@@ -105,7 +110,9 @@ local MENU_KEYS = {
 local MENU_CLOSE_SECTION = 'fntv-remote-menu-close'
 local MENU_CLOSE_BINDINGS = table.concat({
     'BS script-message-to uosc close-menu',
+    'BACK script-message-to uosc close-menu',
     'MENU script-message-to uosc close-menu',
+    'SEARCH script-message-to uosc close-menu',
     '0x10 script-message-to uosc close-menu',
     '0xf735 script-message-to uosc close-menu',
 }, string.char(10))
