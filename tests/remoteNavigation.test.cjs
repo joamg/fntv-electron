@@ -184,6 +184,7 @@ test('filter panels, toolbar pills, inputs, static audio labels, carousel arrows
     assert.match(code, /else if\s*\(isEditable\(target\.el\)\)/);
     assert.match(code, /document\.body\.dispatchEvent\(new MouseEvent\('mousedown'/);
     assert.match(code, /STATIC_POS_ATTR/);
+    assert.match(code, /if\s*\(focusedSurface\.hasAttribute\(STATIC_POS_ATTR\)\)\s*\{\s*focusedSurface\.removeAttribute\(STATIC_POS_ATTR\);\s*\}/);
     assert.match(code, /computed\.position\s*===\s*['"]static['"]/);
     assert.match(code, /if\s*\(candidates\[0\]\.overlay\)\s*\{[\s\S]{0,260}ra\.top\s*-\s*rb\.top/);
 });

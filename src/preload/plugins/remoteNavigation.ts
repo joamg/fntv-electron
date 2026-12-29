@@ -797,11 +797,16 @@ function setCurrent(target: RemoteTarget): void {
     }
     focusedSurface = target.surface;
     current = target;
+    // 读取元素原本的 position 前必须先暂时移除我们自己加的 STATIC_POS_ATTR，
+    // 否则对同一元素再次调用 setCurrent（例如按确认切换 4K/1080P 版本）时会读到自己注入的 relative
+    // 并误删该属性，导致元素退回 static、::after 焦点框扩散到外层大容器。
+    if (focusedSurface.hasAttribute(STATIC_POS_ATTR)) {
+        focusedSurface.removeAttribute(STATIC_POS_ATTR);
+    }
     const computed = window.getComputedStyle(focusedSurface);
     const radius = Number.parseFloat(computed.borderTopLeftRadius) || 0;
     focusedSurface.style.setProperty('--fntv-remote-ring-radius', `${Math.max(radius, 8)}px`);
     if (computed.position === 'static') focusedSurface.setAttribute(STATIC_POS_ATTR, '');
-    else focusedSurface.removeAttribute(STATIC_POS_ATTR);
     if (engaged) focusedSurface.setAttribute(FOCUS_ATTR, '');
     const useViewportRing = target.surface.matches('[role="tab"]')
         || target.surface.matches(CAST_CARD_SELECTOR)
