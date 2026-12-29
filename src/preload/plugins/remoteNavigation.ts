@@ -1973,7 +1973,7 @@ function onPointerDown(): void {
 
 function initRemoteNavigation(): void {
     if (initialized || !document.body) return;
-    if (process.platform !== 'darwin' || location.protocol === 'file:') return;
+    if ((process.platform !== 'darwin' && process.platform !== 'win32') || location.protocol === 'file:') return;
     initialized = true;
     logger.info('Initializing Xiaomi remote navigation plugin...');
     injectStyle();

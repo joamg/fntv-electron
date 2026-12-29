@@ -237,7 +237,7 @@ export class MpvPlayer extends BasePlayer {
                 ...args || []
             );
 
-            if (process.platform === 'darwin') {
+            if (process.platform === 'darwin' || process.platform === 'win32') {
                 this.cleanupRemoteScript();
                 this.remoteScriptPath = path.join(os.tmpdir(), `fntv-mpv-remote-ok-${process.pid}-${Date.now()}.lua`);
                 await fs.promises.writeFile(this.remoteScriptPath, REMOTE_CONTROL_SCRIPT, 'utf-8');

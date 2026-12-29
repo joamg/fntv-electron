@@ -5,12 +5,12 @@ const path = require('node:path');
 
 const root = path.join(__dirname, '..');
 
-test('remote navigation is restricted to darwin and skips local login pages', () => {
+test('remote navigation runs on darwin and win32 and skips local login pages', () => {
     const code = fs.readFileSync(
         path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
         'utf8',
     );
-    assert.match(code, /process\.platform\s*!==\s*['"]darwin['"]/);
+    assert.match(code, /process\.platform\s*!==\s*['"]darwin['"]\s*&&\s*process\.platform\s*!==\s*['"]win32['"]/);
     assert.match(code, /location\.protocol\s*===\s*['"]file:['"]/);
 });
 

@@ -19,7 +19,7 @@
         "test": "npm run compile && node --test tests/*.test.cjs",
         "watch": "tsc --watch",
         "clean": "rimraf dest",
-        "build:win": "npm-run-all -s build:proxy:win compile && electron-builder --win",
+        "build:win": "node scripts/overlay-uosc.cjs && npm-run-all -s build:proxy:win compile && electron-builder --win",
         "build:mac": "npm-run-all -s build:proxy:mac:x64 build:proxy:mac:arm64 build:proxy:mac:universal compile clean:proxy:mac && electron-builder --mac",
         "build:linux:x64": "npm run build:proxy:linux:x64 && electron-builder --linux AppImage --x64",
         "build:linux:arm64": "npm run build:proxy:linux:arm64 && electron-builder --linux AppImage --arm64",
