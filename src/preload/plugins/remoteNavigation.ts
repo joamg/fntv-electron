@@ -17,6 +17,7 @@ interface RemoteTarget {
 
 // React 重新渲染侧栏激活项时会覆盖 className，所以焦点标记用 data 属性而不是 class。
 const FOCUS_ATTR = 'data-fntv-remote-focused';
+const STATIC_POS_ATTR = 'data-fntv-remote-positioned';
 const VIEWPORT_RING_ATTR = 'data-fntv-remote-viewport-ring';
 const CARD_SELECTOR = '.card-root, .continue-card-root, .library-card-root';
 // 首页「影视 ›」分区标题只是一个可点击的 DIV，没有链接或按钮语义，需要单独加入焦点候选。
@@ -26,10 +27,14 @@ const TOOLBAR_PILL_SELECTOR = 'div.h-9.cursor-pointer.rounded-full';
 // 「筛选」展开的是页内面板，而不是 Semi 弹层；把展开后的面板当作作用域即可用方向键选择条件。
 const FILTER_PANEL_SELECTOR = 'div[class*="rounded-[12px]"][class*="shadow-md"]';
 const FILTER_OPTION_SELECTOR = 'div.cursor-pointer.px-3.text-sm.leading-sm';
-// 详情页的喜欢 / 已观看是没有 button 语义的圆形按钮；字幕是 hover 弹层；音频名有时只是纯文本。
+// 详情页的喜欢 / 已观看是没有 button 语义的圆形按钮；字幕是 hover 弹层；音频仅在可切换时带有 cursor-pointer。
 const DETAIL_ACTION_SELECTOR = 'div[class~="size-[54px]"][class~="cursor-pointer"][title]';
 const SUBTITLE_TRIGGER_SELECTOR = 'div.cursor-pointer.relative[class*="after:absolute"]';
-const AUDIO_LABEL_SELECTOR = 'div.flex.items-center.gap-5 > div:last-child > div';
+const AUDIO_LABEL_SELECTOR = 'div.flex.items-center.gap-5 > div:last-child > div.cursor-pointer';
+// 横向轮播左右悬浮箭头仅用于鼠标翻页，遥控器方向键已自动滚动，避免成为不可达或多余焦点。
+const CAROUSEL_ARROW_SELECTOR = 'div.group.flex.size-10.cursor-pointer.items-center.justify-center.rounded-full';
+// 账号设置页密码框、页头搜索框等文本输入框需要可走焦并通过确认键激活输入。
+const TEXT_INPUT_SELECTOR = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]), textarea';
 // 演职人员的链接只有 90px 宽，焦点框要框住包含姓名和角色的整张 120px 卡片。
 const CAST_CARD_SELECTOR = 'div[class*="w-[120px]"][class*="h-[145px]"]';
 // 字幕选择是 hover 触发的页内弹层，不是 Semi Dropdown。
@@ -61,6 +66,7 @@ const INTERACTIVE_SELECTOR = [
     DETAIL_ACTION_SELECTOR,
     SUBTITLE_TRIGGER_SELECTOR,
     AUDIO_LABEL_SELECTOR,
+    TEXT_INPUT_SELECTOR,
 ].join(',');
 
 let initialized = false;
@@ -121,11 +127,14 @@ function injectStyle(): void {
     style.id = 'fntv-remote-style';
     style.textContent = `
         [${FOCUS_ATTR}] {
-            position: relative !important;
             z-index: 50 !important;
             outline: none !important;
             box-shadow: none !important;
             scroll-margin: 72px 64px 48px 64px;
+        }
+        /* 仅对原本为 position: static 的元素补充 relative，避免破坏 absolute/fixed/sticky 控件的布局与尺寸（如排序升降序图标）。 */
+        [${FOCUS_ATTR}][${STATIC_POS_ATTR}] {
+            position: relative !important;
         }
         /* 横向卡片栏会裁掉向外伸出的 outline；把琥珀金焦点框画在元素内部的最上层，圆角由脚本跟随元素形状设置。
            蓝色已经用于「继续播放」等主操作，焦点改用暖金色并加深色内描边，避免两种状态混在一起。 */
@@ -381,6 +390,10 @@ function createUi(): void {
     document.body.appendChild(tabFocus);
 }
 
+function isFilterPanel(el: HTMLElement): boolean {
+    return el.matches(FILTER_PANEL_SELECTOR) && el.querySelector(FILTER_OPTION_SELECTOR) !== null;
+}
+
 function getOverlayRoots(): HTMLElement[] {
     const roots: HTMLElement[] = [];
     for (const el of Array.from(document.querySelectorAll<HTMLElement>(OVERLAY_SELECTOR))) {
@@ -390,11 +403,12 @@ function getOverlayRoots(): HTMLElement[] {
         if (!isRendered(el)) continue;
         roots.push(el);
     }
-    // 「筛选」面板在页内展开，没有 dialog/menu 角色；识别它后才能把方向键限制在筛选项内。
+    // 「筛选」面板在页内展开，没有 dialog/menu 角色；不同列表页的分类标题不同（如电影页无「影视分类」），
+    // 统一按面板内存在筛选项来识别，确保所有列表页都能把方向键限制在筛选项内。
     for (const panel of Array.from(document.querySelectorAll<HTMLElement>(FILTER_PANEL_SELECTOR))) {
         if (panel.closest('[data-fntv-remote-ui]') || panel.closest('#custom-titlebar')) continue;
         if (!isRendered(panel) || roots.includes(panel)) continue;
-        if (!Array.from(panel.querySelectorAll('span')).some(span => collapseText(span.textContent) === '影视分类')) continue;
+        if (!isFilterPanel(panel)) continue;
         roots.push(panel);
     }
     return roots;
@@ -506,14 +520,16 @@ function collectCandidates(): RemoteTarget[] {
 
     const targets: RemoteTarget[] = [];
     const seen = new Set<HTMLElement>();
+    const seenSurfaces = new Set<HTMLElement>();
     const keyCounts = new Map<string, number>();
 
     const add = (el: HTMLElement, surface: HTMLElement): void => {
-        if (seen.has(el)) return;
+        if (seen.has(el) || seenSurfaces.has(surface)) return;
         const base = baseTargetKey(el);
         const count = keyCounts.get(base) || 0;
         keyCounts.set(base, count + 1);
         seen.add(el);
+        seenSurfaces.add(surface);
         targets.push({
             el,
             surface,
@@ -563,6 +579,8 @@ function collectCandidates(): RemoteTarget[] {
         if (root.closest('[data-fntv-remote-ui]')) continue;
         // 这些由下面已有的专用候选逻辑处理，避免重复。
         if (root.matches(INTERACTIVE_SELECTOR) || root.matches(TOOLBAR_PILL_SELECTOR)) continue;
+        // 跳过横向轮播两侧的纯鼠标翻页图标按钮。
+        if (root.matches(CAROUSEL_ARROW_SELECTOR) && !collapseText(root.innerText || root.getAttribute('aria-label') || root.getAttribute('title'))) continue;
         // 选集卡片同时有 hover 时才显示的图片链接（opacity 为 0）和可见的标题链接；
         // 不能只取 querySelector 的第一个，否则会把整张卡误判为不可用。
         const action = Array.from(root.querySelectorAll<HTMLElement>(INTERACTIVE_SELECTOR))
@@ -576,6 +594,8 @@ function collectCandidates(): RemoteTarget[] {
     // 其它按钮、链接（侧栏、详情页操作、筛选器、弹窗里的控件等）。
     for (const el of Array.from(document.querySelectorAll<HTMLElement>(INTERACTIVE_SELECTOR))) {
         if (!inScope(el) || !isUsable(el)) continue;
+        // 顶部工具栏胶囊（含同时匹配 SECTION_LINK_SELECTOR 的「布局」）统一由下面的 TOOLBAR_PILL_SELECTOR 处理，避免重复收集。
+        if (el.matches(TOOLBAR_PILL_SELECTOR)) continue;
         // 剧集数字网格的每个格子是 Semi Button 里再包一个真正带 href 的 <a>。
         // 只保留链接，避免同一个 52px 格子在候选里出现两次（按钮一次、链接一次）。
         if (el.tagName === 'BUTTON' && el.querySelector('a[href]')) continue;
@@ -670,8 +690,14 @@ function isContentTarget(target: RemoteTarget): boolean {
 
 function pickDefault(candidates: RemoteTarget[]): RemoteTarget | null {
     if (candidates.length === 0) return null;
-    // 弹窗 / 弹出菜单打开时，优先在弹窗内部操作。
-    if (candidates[0].overlay) return candidates[0];
+    // 弹窗 / 弹出菜单 / 筛选面板打开时，优先落到弹层内最左上方的第一项（避免 pointerRoots 先于 INTERACTIVE_SELECTOR 导致跳到中下部的「帮助中心」「收起」）。
+    if (candidates[0].overlay) {
+        return [...candidates].sort((a, b) => {
+            const ra = a.surface.getBoundingClientRect();
+            const rb = b.surface.getBoundingClientRect();
+            return Math.abs(ra.top - rb.top) > 12 ? ra.top - rb.top : ra.left - rb.left;
+        })[0];
+    }
 
     // 从剧集单集详情返回季详情时，回到刚看过的那张选集卡片（而不是季页头部的
     // 「播放第 N 集」主按钮）；其余场景仍优先主播放按钮。
@@ -755,6 +781,7 @@ function scheduleTabFocusRingUpdate(): void {
 function clearRing(): void {
     if (focusedSurface) {
         focusedSurface.removeAttribute(FOCUS_ATTR);
+        focusedSurface.removeAttribute(STATIC_POS_ATTR);
         focusedSurface.removeAttribute(VIEWPORT_RING_ATTR);
         focusedSurface.style.removeProperty('--fntv-remote-ring-radius');
         focusedSurface = null;
@@ -765,12 +792,16 @@ function clearRing(): void {
 function setCurrent(target: RemoteTarget): void {
     if (focusedSurface && focusedSurface !== target.surface) {
         focusedSurface.removeAttribute(FOCUS_ATTR);
+        focusedSurface.removeAttribute(STATIC_POS_ATTR);
         focusedSurface.removeAttribute(VIEWPORT_RING_ATTR);
     }
     focusedSurface = target.surface;
     current = target;
-    const radius = Number.parseFloat(window.getComputedStyle(focusedSurface).borderTopLeftRadius) || 0;
+    const computed = window.getComputedStyle(focusedSurface);
+    const radius = Number.parseFloat(computed.borderTopLeftRadius) || 0;
     focusedSurface.style.setProperty('--fntv-remote-ring-radius', `${Math.max(radius, 8)}px`);
+    if (computed.position === 'static') focusedSurface.setAttribute(STATIC_POS_ATTR, '');
+    else focusedSurface.removeAttribute(STATIC_POS_ATTR);
     if (engaged) focusedSurface.setAttribute(FOCUS_ATTR, '');
     const useViewportRing = target.surface.matches('[role="tab"]')
         || target.surface.matches(CAST_CARD_SELECTOR)
@@ -1307,6 +1338,18 @@ function closeOverlay(roots: HTMLElement[]): void {
         }
     }
 
+    // 页内展开的「筛选」面板没有关闭按钮或 aria-expanded，再次点击「筛选」胶囊即可收起。
+    if (roots.some(isFilterPanel)) {
+        const filterPill = Array.from(document.querySelectorAll<HTMLElement>(TOOLBAR_PILL_SELECTOR))
+            .find(pill => isRendered(pill) && collapseText(pill.innerText).startsWith('筛选'));
+        if (filterPill) {
+            remoteActionAt = Date.now();
+            toolbarClickTarget(filterPill).click();
+            scheduleEnsure(180);
+            return;
+        }
+    }
+
     const closeButton = findCloseButton(roots);
     if (closeButton) {
         remoteActionAt = Date.now();
@@ -1345,9 +1388,22 @@ function closeOverlay(roots: HTMLElement[]): void {
         if (fallback) {
             remoteActionAt = Date.now();
             fallback.click();
+            return;
         }
+        // Semi Select 等弹层不响应合成 Escape，但监听文档外部的 mousedown/click 来关闭；
+        // 这里派发 mouse 事件（不会触发 window pointerdown 退出遥控器模式）。
+        const init: MouseEventInit = {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            clientX: 4,
+            clientY: 4,
+        };
+        document.body.dispatchEvent(new MouseEvent('mousedown', init));
+        document.body.dispatchEvent(new MouseEvent('mouseup', init));
+        document.body.dispatchEvent(new MouseEvent('click', init));
     }, 180);
-    scheduleEnsure(240);
+    scheduleEnsure(260);
 }
 
 function handleBack(): void {
@@ -1512,6 +1568,9 @@ function activateTarget(target: RemoteTarget): void {
             closeOverlay(hoverRoots);
         }, 120);
         return;
+    } else if (isEditable(target.el)) {
+        target.el.focus();
+        target.el.click();
     } else {
         target.el.click();
     }
@@ -1563,11 +1622,49 @@ function onKeyDown(event: KeyboardEvent): void {
 
     const overlayOpen = getOverlayRoots().length > 0;
     const editable = isEditable(document.activeElement);
-    // 搜索框是页头内联控件：返回键关闭搜索，其他按键仍交给输入框正常编辑。
-    if (command === 'back' && isSearchInput(document.activeElement)) {
-        consume(event);
-        closeSearchInput();
-        return;
+    // 搜索框是页头内联控件：返回键关闭搜索，按下方向键则收起输入焦点进入搜索结果列表走焦。
+    if (isSearchInput(document.activeElement)) {
+        if (command === 'back') {
+            consume(event);
+            closeSearchInput();
+            return;
+        }
+        if (command === 'down') {
+            consume(event);
+            (document.activeElement as HTMLInputElement).blur();
+            engaged = true;
+            showHintOnce();
+            current = null;
+            const candidates = collectCandidates();
+            const below = candidates
+                .filter(c => !c.sidebar && !isSearchInput(c.el) && c.surface.getBoundingClientRect().top >= 60)
+                .sort((a, b) => {
+                    const ra = a.surface.getBoundingClientRect();
+                    const rb = b.surface.getBoundingClientRect();
+                    return Math.abs(ra.top - rb.top) > 12 ? ra.top - rb.top : ra.left - rb.left;
+                });
+            if (below[0]) setCurrent(below[0]);
+            else moveFocus('down');
+            return;
+        }
+    }
+    // 普通单行输入框（如修改密码）：按上/下或 Escape 退出文本编辑恢复遥控器走焦，左右/退格仍留给输入编辑。
+    if (editable && document.activeElement instanceof HTMLInputElement && !isSearchInput(document.activeElement)) {
+        if (event.key === 'Escape') {
+            consume(event);
+            document.activeElement.blur();
+            engaged = true;
+            scheduleEnsure(20);
+            return;
+        }
+        if (command === 'up' || command === 'down') {
+            consume(event);
+            document.activeElement.blur();
+            engaged = true;
+            showHintOnce();
+            moveFocus(command);
+            return;
+        }
     }
     // 在输入框里不抢方向键 / 回车；但在弹窗里按「返回」仍然关闭弹窗。
     if (editable && !(overlayOpen && command === 'back')) return;

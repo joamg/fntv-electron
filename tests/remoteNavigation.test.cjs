@@ -167,3 +167,23 @@ test('detail page directional navigation scopes horizontal rows, carousels, head
     assert.match(code, /function rowsOverlapVertically\(/);
     assert.match(code, /if \(!hadCurrent && isDetailPage\(\)/);
 });
+
+test('filter panels, toolbar pills, inputs, static audio labels, carousel arrows, and semi-select close behave cleanly', () => {
+    const code = fs.readFileSync(
+        path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
+        'utf8',
+    );
+    assert.match(code, /function isFilterPanel\(el\)/);
+    assert.match(code, /el\.querySelector\(FILTER_OPTION_SELECTOR\)\s*!==\s*null/);
+    assert.match(code, /if\s*\(roots\.some\(isFilterPanel\)\)/);
+    assert.match(code, /seenSurfaces\.has\(surface\)/);
+    assert.match(code, /if\s*\(el\.matches\(TOOLBAR_PILL_SELECTOR\)\)\s*continue;/);
+    assert.match(code, /CAROUSEL_ARROW_SELECTOR/);
+    assert.match(code, /AUDIO_LABEL_SELECTOR\s*=\s*['"][^'"]*cursor-pointer['"]/);
+    assert.match(code, /TEXT_INPUT_SELECTOR/);
+    assert.match(code, /else if\s*\(isEditable\(target\.el\)\)/);
+    assert.match(code, /document\.body\.dispatchEvent\(new MouseEvent\('mousedown'/);
+    assert.match(code, /STATIC_POS_ATTR/);
+    assert.match(code, /computed\.position\s*===\s*['"]static['"]/);
+    assert.match(code, /if\s*\(candidates\[0\]\.overlay\)\s*\{[\s\S]{0,260}ra\.top\s*-\s*rb\.top/);
+});
