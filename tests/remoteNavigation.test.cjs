@@ -102,7 +102,7 @@ test('detail pages wait for and prioritize series play / first-episode buttons o
     assert.match(code, /function findPrimaryPlayTarget\(/);
     assert.match(code, /PRIMARY_PLAY_LABEL_RE/);
     assert.match(code, /FIRST_EPISODE_LABEL_RE/);
-    assert.match(code, /function moveFocus\(direction\)[\s\S]{0,120}clearPendingContentFocus\(\)/);
+    assert.match(code, /function moveFocus\(direction\)[\s\S]{0,420}clearPendingContentFocus\(\)/);
 });
 
 test('detail route transitions ignore stale primary buttons, avoid sidebar fallback while loading, and re-poll until settled', () => {
@@ -153,4 +153,17 @@ test('detail subtitle trigger displays the selected subtitle title instead of ge
     assert.match(code, /function syncSubtitleTriggerLabel\(explicitLabel\)/);
     assert.match(code, /semi-color-primary/);
     assert.match(code, /function onDomMutation\(\)\s*\{\s*syncSubtitleTriggerLabel\(\);/);
+});
+
+test('detail page directional navigation scopes horizontal rows, carousels, header bar, and initial focus', () => {
+    const code = fs.readFileSync(
+        path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
+        'utf8',
+    );
+    assert.match(code, /function pickInDetailDirection\(/);
+    assert.match(code, /function findDetailHeaderBar\(/);
+    assert.match(code, /function getHorizontalScroller\(/);
+    assert.match(code, /function isHorizontallyVisibleInScroller\(/);
+    assert.match(code, /function rowsOverlapVertically\(/);
+    assert.match(code, /if \(!hadCurrent && isDetailPage\(\)/);
 });

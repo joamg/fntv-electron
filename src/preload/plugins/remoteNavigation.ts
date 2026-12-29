@@ -892,6 +892,201 @@ function isSeasonLayoutToggle(target: RemoteTarget): boolean {
         && !!target.el.closest('div[title^="切换为"]');
 }
 
+function findDetailHeaderBar(): HTMLElement | null {
+    const backBtn = document.querySelector<HTMLElement>('button[aria-label="返回"]');
+    if (!backBtn) return null;
+    let node: HTMLElement | null = backBtn.parentElement;
+    for (let i = 0; i < 4 && node && node !== document.body; i++, node = node.parentElement) {
+        const rect = node.getBoundingClientRect();
+        if (rect.height >= 40 && rect.height <= 120 && rect.width >= window.innerWidth * 0.4) {
+            return node;
+        }
+    }
+    return backBtn.parentElement;
+}
+
+function getHorizontalScroller(el: HTMLElement): HTMLElement | null {
+    let node = el.parentElement;
+    while (node && node !== document.body) {
+        if (node.matches('.ms-container')) {
+            const style = window.getComputedStyle(node);
+            if ((style.overflowX === 'auto' || style.overflowX === 'scroll') && node.scrollWidth > node.clientWidth + 4) {
+                return node;
+            }
+        }
+        node = node.parentElement;
+    }
+    return null;
+}
+
+function isHorizontallyVisibleInScroller(rect: DOMRect, scroller: HTMLElement | null): boolean {
+    if (!scroller) return true;
+    const sRect = scroller.getBoundingClientRect();
+    return rect.right > sRect.left + 8 && rect.left < sRect.right - 8;
+}
+
+function rowsOverlapVertically(a: DOMRect, b: DOMRect): boolean {
+    const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    if (overlap > 2) return true;
+    const aCenter = a.top + a.height / 2;
+    const bCenter = b.top + b.height / 2;
+    return Math.abs(aCenter - bCenter) <= Math.max(a.height, b.height) * 0.55;
+}
+
+function pickNearestHorizontal(originX: number, pool: RemoteTarget[]): RemoteTarget | null {
+    let best: RemoteTarget | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (const item of pool) {
+        const r = item.surface.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const dist = Math.abs(cx - originX);
+        if (dist < bestDist) {
+            bestDist = dist;
+            best = item;
+        }
+    }
+    return best;
+}
+
+function pickInDetailDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[], direction: Direction): RemoteTarget | null {
+    const origin = currentTarget.surface.getBoundingClientRect();
+    const originX = origin.left + origin.width / 2;
+    const originY = origin.top + origin.height / 2;
+    const headerBar = findDetailHeaderBar();
+    const isHeader = (t: RemoteTarget): boolean => !!headerBar && headerBar.contains(t.el);
+    const originInHeader = isHeader(currentTarget);
+    const originScroller = getHorizontalScroller(currentTarget.surface);
+
+    // 侧栏按下右时进入右侧主内容区（优先同一水平行，否则最近可见非侧栏项）
+    if (currentTarget.sidebar && direction === 'right') {
+        const content = candidates.filter(c => !c.sidebar && !c.overlay && !isHeader(c)
+            && isHorizontallyVisibleInScroller(c.surface.getBoundingClientRect(), getHorizontalScroller(c.surface)));
+        const sameRow = content.filter(c => rowsOverlapVertically(origin, c.surface.getBoundingClientRect()));
+        const pool = sameRow.length > 0 ? sameRow : content;
+        return pool
+            .sort((a, b) => {
+                const ra = a.surface.getBoundingClientRect();
+                const rb = b.surface.getBoundingClientRect();
+                const dyA = Math.abs((ra.top + ra.height / 2) - originY);
+                const dyB = Math.abs((rb.top + rb.height / 2) - originY);
+                if (sameRow.length > 0) return ra.left - rb.left;
+                return dyA - dyB || ra.left - rb.left;
+            })[0] || null;
+    }
+
+    // 侧栏上下移动沿用常规几何导航
+    if (currentTarget.sidebar) return null;
+
+    if (direction === 'left' || direction === 'right') {
+        // 1. 水平滚动容器（剧集 / 演职人员）内左右移动：严格留在同一容器内（允许滚入视口外卡片）
+        if (originScroller) {
+            const inSameScroller = candidates.filter(c => c.el !== currentTarget.el
+                && !c.sidebar && !c.overlay
+                && originScroller.contains(c.surface));
+            let best: RemoteTarget | null = null;
+            let bestDist = Number.POSITIVE_INFINITY;
+            for (const c of inSameScroller) {
+                const r = c.surface.getBoundingClientRect();
+                if (r.width < 2 || r.height < 2) continue;
+                const cx = r.left + r.width / 2;
+                const delta = direction === 'right' ? cx - originX : originX - cx;
+                if (delta <= 1) continue;
+                if (delta < bestDist) {
+                    bestDist = delta;
+                    best = c;
+                }
+            }
+            if (best) return best;
+            // 已到最左侧卡片时允许按 ← 进入左侧栏；最右侧卡片停住，不斜跳其他行
+            if (direction === 'left') {
+                const sidebars = candidates.filter(c => c.sidebar);
+                return sidebars.sort((a, b) => {
+                    const ra = a.surface.getBoundingClientRect();
+                    const rb = b.surface.getBoundingClientRect();
+                    return Math.abs((ra.top + ra.height / 2) - originY) - Math.abs((rb.top + rb.height / 2) - originY);
+                })[0] || null;
+            }
+            return null;
+        }
+
+        // 2. 普通行（顶部栏、播放操作行、简介操作行等）：严格限制在垂直重叠的同一行内
+        const sameRowPool = candidates.filter(c => {
+            if (c.el === currentTarget.el || c.sidebar || c.overlay) return false;
+            if (isHeader(c) !== originInHeader) return false;
+            if (getHorizontalScroller(c.surface)) return false;
+            const r = c.surface.getBoundingClientRect();
+            return r.width >= 2 && r.height >= 2 && rowsOverlapVertically(origin, r);
+        });
+        let best: RemoteTarget | null = null;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (const c of sameRowPool) {
+            const r = c.surface.getBoundingClientRect();
+            const cx = r.left + r.width / 2;
+            const delta = direction === 'right' ? cx - originX : originX - cx;
+            if (delta <= 1) continue;
+            if (delta < bestDist) {
+                bestDist = delta;
+                best = c;
+            }
+        }
+        if (best) return best;
+        if (direction === 'left') {
+            const sidebars = candidates.filter(c => c.sidebar);
+            return sidebars.sort((a, b) => {
+                const ra = a.surface.getBoundingClientRect();
+                const rb = b.surface.getBoundingClientRect();
+                return Math.abs((ra.top + ra.height / 2) - originY) - Math.abs((rb.top + rb.height / 2) - originY);
+            })[0] || null;
+        }
+        return null;
+    }
+
+    // 上 / 下导航：按内容行分带，避免斜跳、跳过中间行，以及与固定顶栏「返回」死循环
+    if (originInHeader) {
+        if (direction === 'up') return null; // 顶栏继续按上保持在顶栏
+        const headerBottom = headerBar ? headerBar.getBoundingClientRect().bottom : origin.bottom;
+        const below = candidates.filter(c => {
+            if (c.el === currentTarget.el || c.sidebar || c.overlay || isHeader(c)) return false;
+            const r = c.surface.getBoundingClientRect();
+            if (r.width < 2 || r.height < 2) return false;
+            if (!isHorizontallyVisibleInScroller(r, getHorizontalScroller(c.surface))) return false;
+            return r.top >= headerBottom - 4;
+        });
+        if (below.length === 0) return null;
+        const minTop = Math.min(...below.map(c => c.surface.getBoundingClientRect().top));
+        const nextRow = below.filter(c => c.surface.getBoundingClientRect().top <= minTop + 36);
+        return pickNearestHorizontal(originX, nextRow);
+    }
+
+    const contentPool = candidates.filter(c => {
+        if (c.el === currentTarget.el || c.sidebar || c.overlay || isHeader(c)) return false;
+        const r = c.surface.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) return false;
+        if (originScroller && originScroller.contains(c.surface)) return false;
+        return isHorizontallyVisibleInScroller(r, getHorizontalScroller(c.surface));
+    });
+
+    if (direction === 'up') {
+        const above = contentPool.filter(c => c.surface.getBoundingClientRect().bottom <= origin.top + 4);
+        if (above.length > 0) {
+            // 优先回到离当前行最近的上方内容行（即使该行滚动到顶栏后方，setCurrent 会自动滚回视野）
+            const maxBottom = Math.max(...above.map(c => c.surface.getBoundingClientRect().bottom));
+            const prevRow = above.filter(c => c.surface.getBoundingClientRect().bottom >= maxBottom - 36);
+            return pickNearestHorizontal(originX, prevRow);
+        }
+        const headers = candidates.filter(c => !c.overlay && isHeader(c));
+        return pickNearestHorizontal(originX, headers);
+    }
+
+    const below = contentPool.filter(c => c.surface.getBoundingClientRect().top >= origin.bottom - 4);
+    if (below.length > 0) {
+        const minTop = Math.min(...below.map(c => c.surface.getBoundingClientRect().top));
+        const nextRow = below.filter(c => c.surface.getBoundingClientRect().top <= minTop + 36);
+        return pickNearestHorizontal(originX, nextRow);
+    }
+    return null;
+}
+
 function pickInDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[], direction: Direction): RemoteTarget | null {
     const origin = currentTarget.surface.getBoundingClientRect();
     const originX = origin.left + origin.width / 2;
@@ -937,6 +1132,17 @@ function pickInDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[]
                 const range = seasonRangeFor(candidates, currentTarget);
                 if (range) return range;
             }
+        }
+    }
+
+    // 详情页（电影 / 剧集季 / 单集）启用按行与水平滚动容器约束的走焦，避免斜跳、死循环和跳到视口外卡片。
+    if (isDetailPage() && !candidates[0]?.overlay) {
+        if (!currentTarget.sidebar) {
+            return pickInDetailDirection(currentTarget, candidates, direction);
+        }
+        if (direction === 'right') {
+            const entered = pickInDetailDirection(currentTarget, candidates, direction);
+            if (entered) return entered;
         }
     }
 
@@ -991,8 +1197,14 @@ function pickInDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[]
 }
 
 function moveFocus(direction: Direction): void {
-    clearPendingContentFocus();
+    const hadCurrent = current !== null;
     const candidates = collectCandidates();
+    if (!hadCurrent && isDetailPage() && !candidates[0]?.overlay) {
+        // 首次进入详情页尚未落焦时，先确保落到主播放按钮，而不是被清除等待后误落到左侧栏。
+        const initial = ensureCurrent(candidates);
+        if (initial) return;
+    }
+    clearPendingContentFocus();
     const target = ensureCurrent(candidates);
     if (!target) return;
     const next = pickInDirection(target, candidates, direction);
