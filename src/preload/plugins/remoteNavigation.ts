@@ -17,7 +17,7 @@ interface RemoteTarget {
 
 interface SeasonReturnState {
     key: string;
-    scrollLeft: number;
+    scrollLeft: number | null;
     rangeLabel: string;
 }
 
@@ -846,18 +846,22 @@ function setCurrent(target: RemoteTarget): void {
     if (!skipNextFocusScroll) {
         focusedSurface.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
     }
-    if (!target.overlay && !waitingForContent && isSeasonPage() && isSeasonEpisodeItem(target)) {
-        const scroller = getHorizontalScroller(target.surface);
-        const activeRange = Array.from(document.querySelectorAll<HTMLElement>('span, div'))
-            .find(el => el.children.length === 0
-                && /^\d+\s*[-–—~]\s*\d+$/.test(collapseText(el.textContent))
-                && isRendered(el)
-                && Number.parseFloat(window.getComputedStyle(el).fontWeight) >= 600);
-        lastSeasonStateByPath.set(pageKey(), {
-            key: target.key,
-            scrollLeft: scroller ? scroller.scrollLeft : 0,
-            rangeLabel: activeRange ? collapseText(activeRange.textContent) : '',
-        });
+    if (!target.overlay && !waitingForContent && isSeasonPage()) {
+        if (isSeasonEpisodeItem(target)) {
+            const scroller = getHorizontalScroller(target.surface);
+            const activeRange = Array.from(document.querySelectorAll<HTMLElement>('span, div'))
+                .find(el => el.children.length === 0
+                    && /^\d+\s*[-–—~]\s*\d+$/.test(collapseText(el.textContent))
+                    && isRendered(el)
+                    && Number.parseFloat(window.getComputedStyle(el).fontWeight) >= 600);
+            lastSeasonStateByPath.set(pageKey(), {
+                key: target.key,
+                scrollLeft: scroller ? scroller.scrollLeft : null,
+                rangeLabel: activeRange ? collapseText(activeRange.textContent) : '',
+            });
+        } else {
+            lastSeasonStateByPath.delete(pageKey());
+        }
     }
     skipNextFocusScroll = false;
     updateTabFocusRing();
@@ -926,14 +930,27 @@ function restoreSeasonReturnFromGuard(candidates: RemoteTarget[]): RemoteTarget 
         return match;
     }
 
-    // 选集横向轮播使用虚拟列表：若目标集数（如最后一集）不在当前视窗内，尚未挂载进 DOM。
-    // 主动将轮播滚回记录的 scrollLeft 唤醒虚拟列表渲染目标集数。
-    if (guard.scrollLeft > 0) {
+    // 选集横向轮播使用虚拟列表：若目标集数（无论是第 1/2 集 scrollLeft=0 还是最后一集）
+    // 不在当前视窗内，尚未挂载进 DOM。主动将轮播滚回记录的 scrollLeft 唤醒虚拟列表渲染目标集数。
+    if (guard.scrollLeft !== null) {
         const anyEpisode = candidates.find(isSeasonEpisodeItem);
         const scroller = anyEpisode ? getHorizontalScroller(anyEpisode.surface) : null;
-        if (scroller && Math.abs(scroller.scrollLeft - guard.scrollLeft) > 40) {
-            scroller.scrollLeft = guard.scrollLeft;
-            scroller.dispatchEvent(new Event('scroll'));
+        if (scroller) {
+            const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+            const targetLeft = Math.max(0, Math.min(guard.scrollLeft, maxLeft));
+            if (Math.abs(scroller.scrollLeft - targetLeft) > 4) {
+                scroller.scrollTo({ left: targetLeft, behavior: 'auto' });
+            } else {
+                // scrollLeft 已在目标位但 React 虚拟列表尚未同步重算（如打断页面自身的滚动动画），
+                // 轻推 2px 再回位，触发原生 scroll 事件唤醒虚拟列表渲染目标卡片。
+                const nudge = targetLeft > 2 ? targetLeft - 2 : Math.min(maxLeft, targetLeft + 2);
+                if (nudge !== targetLeft) {
+                    scroller.scrollTo({ left: nudge, behavior: 'auto' });
+                    window.requestAnimationFrame(() => {
+                        if (scroller.isConnected) scroller.scrollTo({ left: targetLeft, behavior: 'auto' });
+                    });
+                }
+            }
         }
     }
     return 'waiting';
