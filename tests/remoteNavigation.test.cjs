@@ -196,6 +196,8 @@ test('returning from an episode page to season page scrolls remembered episode c
     );
     assert.match(code, /skipNextFocusScroll\s*=\s*isDetailPage\(\)\s*&&\s*!preferRememberedOnSeasonReturn/);
     assert.match(code, /const episodesMounted\s*=\s*candidates\.some\(isSeasonEpisodeItem\)/);
-    assert.match(code, /if\s*\(restoredSeasonReturn\)\s*\{/);
-    assert.match(code, /restoredSurface\.scrollIntoView\(/);
+    assert.match(code, /lastSeasonStateByPath/);
+    assert.match(code, /function restoreSeasonReturnFromGuard\(/);
+    assert.match(code, /scroller\.scrollLeft\s*=\s*guard\.scrollLeft/);
+    assert.match(code, /match\.surface\.scrollIntoView\(/);
 });

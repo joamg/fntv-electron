@@ -15,6 +15,18 @@ interface RemoteTarget {
     sidebar: boolean;
 }
 
+interface SeasonReturnState {
+    key: string;
+    scrollLeft: number;
+    rangeLabel: string;
+}
+
+interface SeasonReturnGuard extends SeasonReturnState {
+    path: string;
+    until: number;
+    lastRangeClickAt: number;
+}
+
 // React 重新渲染侧栏激活项时会覆盖 className，所以焦点标记用 data 属性而不是 class。
 const FOCUS_ATTR = 'data-fntv-remote-focused';
 const STATIC_POS_ATTR = 'data-fntv-remote-positioned';
@@ -93,6 +105,8 @@ let restoreOverlayTrigger = false;
 let tabRingRafId: number | null = null;
 const viewportRingSurfaces = new WeakSet<HTMLElement>();
 const lastFocusByPath = new Map<string, string>();
+const lastSeasonStateByPath = new Map<string, SeasonReturnState>();
+let seasonReturnGuard: SeasonReturnGuard | null = null;
 
 function collapseText(value: string | null | undefined): string {
     return (value || '').replace(/\s+/g, ' ').trim();
@@ -832,12 +846,110 @@ function setCurrent(target: RemoteTarget): void {
     if (!skipNextFocusScroll) {
         focusedSurface.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
     }
+    if (!target.overlay && !waitingForContent && isSeasonPage() && isSeasonEpisodeItem(target)) {
+        const scroller = getHorizontalScroller(target.surface);
+        const activeRange = Array.from(document.querySelectorAll<HTMLElement>('span, div'))
+            .find(el => el.children.length === 0
+                && /^\d+\s*[-–—~]\s*\d+$/.test(collapseText(el.textContent))
+                && isRendered(el)
+                && Number.parseFloat(window.getComputedStyle(el).fontWeight) >= 600);
+        lastSeasonStateByPath.set(pageKey(), {
+            key: target.key,
+            scrollLeft: scroller ? scroller.scrollLeft : 0,
+            rangeLabel: activeRange ? collapseText(activeRange.textContent) : '',
+        });
+    }
     skipNextFocusScroll = false;
     updateTabFocusRing();
     scheduleTabFocusRingUpdate();
 }
 
+function isActiveSeasonReturnGuard(): boolean {
+    if (!seasonReturnGuard) return false;
+    if (pageKey() !== seasonReturnGuard.path || Date.now() >= seasonReturnGuard.until) {
+        seasonReturnGuard = null;
+        return false;
+    }
+    return true;
+}
+
+function isSurfaceOutOfView(surface: HTMLElement): boolean {
+    const rect = surface.getBoundingClientRect();
+    const scroller = getHorizontalScroller(surface);
+    return rect.bottom <= 0
+        || rect.top >= window.innerHeight
+        || rect.right <= 0
+        || rect.left >= window.innerWidth
+        || !isHorizontallyVisibleInScroller(rect, scroller);
+}
+
+function restoreSeasonReturnFromGuard(candidates: RemoteTarget[]): RemoteTarget | null | 'waiting' {
+    if (!isActiveSeasonReturnGuard() || !seasonReturnGuard) return null;
+    if (candidates.length > 0 && candidates[0].overlay) return null;
+    const guard = seasonReturnGuard;
+
+    // 若上次离开的是 31-40 等非首段选集，先切回对应分段再恢复虚拟滚动位置。
+    // 页面异步接口返回后可能把分段重置回 1-30，因此按节流间隔重试点击，直到该分段真正激活。
+    if (guard.rangeLabel) {
+        const rangeTab = candidates.find(item => isSeasonEpisodeRange(item)
+            && collapseText(item.label) === guard.rangeLabel);
+        if (rangeTab) {
+            const isActive = Number.parseFloat(window.getComputedStyle(rangeTab.surface).fontWeight) >= 600;
+            if (!isActive) {
+                if (Date.now() - guard.lastRangeClickAt >= 260) {
+                    guard.lastRangeClickAt = Date.now();
+                    remoteActionAt = Date.now();
+                    rangeTab.el.click();
+                }
+                return 'waiting';
+            }
+        }
+    }
+
+    const match = candidates.find(item => item.key === guard.key);
+    if (match) {
+        clearPendingContentFocus();
+        const needsFocusUpdate = !current || current.el !== match.el || !match.surface.hasAttribute(FOCUS_ATTR);
+        if (needsFocusUpdate) {
+            setCurrent(match);
+        }
+        if (isSurfaceOutOfView(match.surface)) {
+            const scroller = getHorizontalScroller(match.surface);
+            match.surface.scrollIntoView({
+                block: 'nearest',
+                inline: scroller ? 'center' : 'nearest',
+                behavior: 'auto',
+            });
+        }
+        updateTabFocusRing();
+        scheduleTabFocusRingUpdate();
+        return match;
+    }
+
+    // 选集横向轮播使用虚拟列表：若目标集数（如最后一集）不在当前视窗内，尚未挂载进 DOM。
+    // 主动将轮播滚回记录的 scrollLeft 唤醒虚拟列表渲染目标集数。
+    if (guard.scrollLeft > 0) {
+        const anyEpisode = candidates.find(isSeasonEpisodeItem);
+        const scroller = anyEpisode ? getHorizontalScroller(anyEpisode.surface) : null;
+        if (scroller && Math.abs(scroller.scrollLeft - guard.scrollLeft) > 40) {
+            scroller.scrollLeft = guard.scrollLeft;
+            scroller.dispatchEvent(new Event('scroll'));
+        }
+    }
+    return 'waiting';
+}
+
 function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
+    if (engaged && isActiveSeasonReturnGuard()) {
+        const guarded = restoreSeasonReturnFromGuard(candidates);
+        if (guarded === 'waiting') {
+            return current;
+        }
+        if (guarded) {
+            return guarded;
+        }
+    }
+
     let target: RemoteTarget | null = null;
     if (current) {
         target = candidates.find(item => item.el === current!.el)
@@ -845,7 +957,6 @@ function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
             || null;
     }
     if (!target) target = pickDefault(candidates);
-    let restoredSeasonReturn = false;
     // 路由切换后，页面内容（海报/播放按钮）可能晚于侧栏加载；
     // 详情页（含剧集）优先等待主播放按钮出现，不要被先渲染出的海报卡片提前锁住焦点。
     if (pendingContentFocus && Date.now() < pendingContentFocusUntil && engaged && candidates.length > 0 && !candidates[0].overlay) {
@@ -867,7 +978,6 @@ function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
         const settled = detail
             ? (preferredIsPrimary || preferredIsSeasonReturnCard)
             : (!!preferred && isContentTarget(preferred));
-        restoredSeasonReturn = preferredIsSeasonReturnCard;
         if (settled) clearPendingContentFocus();
     } else if (pendingContentFocus && Date.now() >= pendingContentFocusUntil) {
         clearPendingContentFocus();
@@ -879,28 +989,6 @@ function ensureCurrent(candidates: RemoteTarget[]): RemoteTarget | null {
         return null;
     }
     setCurrent(target);
-    if (restoredSeasonReturn) {
-        // 从单集返回季页后，页面自身的轮播复位可能晚于首帧执行并把目标选集（如第 7 集）挤出视口，
-        // 导致视口焦点框被隐藏。延迟复检并在滚出视野时重新滚入居中并刷新焦点框。
-        const restoredSurface = target.surface;
-        for (const delay of [120, 350, 700]) {
-            window.setTimeout(() => {
-                if (!engaged || focusedSurface !== restoredSurface || !restoredSurface.isConnected) return;
-                const rect = restoredSurface.getBoundingClientRect();
-                const scroller = getHorizontalScroller(restoredSurface);
-                const outOfView = rect.bottom <= 0
-                    || rect.top >= window.innerHeight
-                    || rect.right <= 0
-                    || rect.left >= window.innerWidth
-                    || !isHorizontallyVisibleInScroller(rect, scroller);
-                if (outOfView) {
-                    const inlineMode = scroller ? 'center' : 'nearest';
-                    restoredSurface.scrollIntoView({ block: 'nearest', inline: inlineMode, behavior: 'auto' });
-                }
-                updateTabFocusRing();
-            }, delay);
-        }
-    }
     return target;
 }
 
@@ -1273,6 +1361,7 @@ function pickInDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[]
 }
 
 function moveFocus(direction: Direction): void {
+    seasonReturnGuard = null;
     const hadCurrent = current !== null;
     const candidates = collectCandidates();
     if (!hadCurrent && isDetailPage() && !candidates[0]?.overlay) {
@@ -1440,6 +1529,7 @@ function closeOverlay(roots: HTMLElement[]): void {
 }
 
 function handleBack(): void {
+    seasonReturnGuard = null;
     activatedSidebarPath = '';
     const roots = getOverlayRoots();
     if (roots.length > 0) {
@@ -1459,6 +1549,7 @@ function handleBack(): void {
 }
 
 function handleHome(): void {
+    seasonReturnGuard = null;
     activatedSidebarPath = '';
     const roots = getOverlayRoots();
     if (roots.length > 0) {
@@ -1564,6 +1655,7 @@ function clickPopoverItem(el: HTMLElement): void {
 }
 
 function activateTarget(target: RemoteTarget): void {
+    seasonReturnGuard = null;
     remoteActionAt = Date.now();
     activatedSidebarPath = target.sidebar ? pathFromHref(target.el.getAttribute('href')) : '';
     if (!target.overlay) {
@@ -1752,7 +1844,10 @@ function scheduleEnsure(delay = 60, reset = false): void {
         if (handleRouteChangeIfNeeded()) return;
         const candidates = collectCandidates();
         const target = ensureCurrent(candidates);
-        if (pendingContentFocus && Date.now() < pendingContentFocusUntil) {
+        if (isActiveSeasonReturnGuard()) {
+            // 返回季页恢复虚拟列表选集期间持续守卫，防止页面异步复位 scrollLeft 卸载或挤出目标卡片。
+            scheduleEnsure(140);
+        } else if (pendingContentFocus && Date.now() < pendingContentFocusUntil) {
             // 详情页主按钮可能通过样式/文本变化显现而非 childList 变更，持续短间隔复检直到就绪或超时。
             scheduleEnsure(100);
         } else if (!target && candidates.length === 0 && getOverlayRoots().length > 0) {
@@ -1766,8 +1861,16 @@ function handleRouteChangeIfNeeded(): boolean {
     const path = pageKey();
     if (path === lastPath) return false;
 
-    preferRememberedOnSeasonReturn = lastPath.startsWith('/v/tv/episode/')
+    const returningFromEpisode = lastPath.startsWith('/v/tv/episode/')
         && path.startsWith('/v/tv/season/');
+    preferRememberedOnSeasonReturn = returningFromEpisode;
+    const savedSeasonState = returningFromEpisode ? lastSeasonStateByPath.get(path) : undefined;
+    seasonReturnGuard = savedSeasonState ? {
+        ...savedSeasonState,
+        path,
+        until: Date.now() + 2600,
+        lastRangeClickAt: 0,
+    } : null;
     const previous = current;
     const keepSidebarFocus = activatedSidebarPath === path
         && !!previous
@@ -1837,6 +1940,7 @@ function onDomMutation(): void {
         !current
         || !current.surface.isConnected
         || !isRendered(current.surface)
+        || isActiveSeasonReturnGuard()
         || (pendingContentFocus && Date.now() < pendingContentFocusUntil)
     )) {
         scheduleEnsure(80);
@@ -1845,6 +1949,7 @@ function onDomMutation(): void {
 
 function onPointerDown(): void {
     engaged = false;
+    seasonReturnGuard = null;
     activatedSidebarPath = '';
     clearRing();
 }
