@@ -372,13 +372,13 @@ function createUi(): void {
         <div class="fntv-remote-row"><span class="fntv-remote-key">OK / 确定</span><span class="fntv-remote-desc">进入详情 / 执行选中的操作</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">返回上一层 / 关闭弹窗 / 退出搜索</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">主页 / TV</span><span class="fntv-remote-desc">回到首页 / 重置首页焦点</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">菜单 / 语音</span><span class="fntv-remote-desc">显示或隐藏本说明</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">菜单</span><span class="fntv-remote-desc">显示或隐藏本说明</span></div>
         <div class="fntv-remote-divider"></div>
         <div class="fntv-remote-section">播放中（MPV）</div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">OK</span><span class="fntv-remote-desc">单击暂停 · 双击切换全屏</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">左右</span><span class="fntv-remote-desc">快退 / 快进 10 秒</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">上下</span><span class="fntv-remote-desc">增大 / 减小音量</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">菜单 / 语音</span><span class="fntv-remote-desc">显示 / 隐藏底部操作栏（开启方向键走焦）</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">菜单</span><span class="fntv-remote-desc">显示 / 隐藏底部操作栏（开启方向键走焦）</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">关闭子菜单、退出调速、收起操作栏或退出播放</span></div>
         <div class="fntv-remote-divider"></div>
         <div class="fntv-remote-section">操作栏展开时（MPV）</div>

@@ -218,6 +218,7 @@ test('windows remote support excludes custom titlebar buttons, suppresses native
     assert.match(navCode, /增大 \/ 减小音量/);
     assert.doesNotMatch(navCode, /减小 \/ 增大音量/);
     assert.match(navCode, /操作栏展开时（MPV）/);
+    assert.doesNotMatch(navCode, /菜单 \/ 语音/);
 
     const mpvCode = fs.readFileSync(
         path.join(root, 'dest', 'modules', 'players', 'impl', 'mpv.js'),
