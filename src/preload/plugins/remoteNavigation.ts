@@ -225,8 +225,10 @@ function injectStyle(): void {
             right: 24px;
             bottom: 24px;
             z-index: 100001;
-            width: 380px;
+            width: 410px;
             max-width: calc(100vw - 48px);
+            max-height: calc(100vh - 48px);
+            overflow-y: auto;
             box-sizing: border-box;
             padding: 18px 22px 16px;
             border-radius: 20px;
@@ -366,18 +368,23 @@ function createUi(): void {
     help.innerHTML = `
         <div class="fntv-remote-title"><span>小米遥控器</span><span class="fntv-remote-tag">按键说明</span></div>
         <div class="fntv-remote-section">浏览与导航</div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">方向键</span><span class="fntv-remote-desc">移动焦点，浏览海报与按钮</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">方向键</span><span class="fntv-remote-desc">移动焦点；搜索框按 ↓ 切入结果，输入框按 ↑↓ 退出编辑</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">OK / 确定</span><span class="fntv-remote-desc">进入详情 / 执行选中的操作</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">返回上一层 / 关闭弹窗</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">主页 / TV</span><span class="fntv-remote-desc">回到首页</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">返回上一层 / 关闭弹窗 / 退出搜索</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">主页 / TV</span><span class="fntv-remote-desc">回到首页 / 重置首页焦点</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">菜单 / 语音</span><span class="fntv-remote-desc">显示或隐藏本说明</span></div>
         <div class="fntv-remote-divider"></div>
         <div class="fntv-remote-section">播放中（MPV）</div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">OK</span><span class="fntv-remote-desc">单击暂停 · 双击切换全屏</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">左右</span><span class="fntv-remote-desc">快退 / 快进 10 秒</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">上下</span><span class="fntv-remote-desc">减小 / 增大音量</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">上下</span><span class="fntv-remote-desc">增大 / 减小音量</span></div>
         <div class="fntv-remote-row"><span class="fntv-remote-key">菜单 / 语音</span><span class="fntv-remote-desc">显示 / 隐藏底部操作栏（开启方向键走焦）</span></div>
-        <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">关闭子菜单、收起操作栏或退出播放</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">返回</span><span class="fntv-remote-desc">关闭子菜单、退出调速、收起操作栏或退出播放</span></div>
+        <div class="fntv-remote-divider"></div>
+        <div class="fntv-remote-section">操作栏展开时（MPV）</div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">左右 / 上下</span><span class="fntv-remote-desc">按钮间走焦；下切进度条（左右 ±10 秒），上回按钮行</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">OK / 确定</span><span class="fntv-remote-desc">执行按钮或暂停；聚焦倍速按 OK 进出调速（方向键调速）</span></div>
+        <div class="fntv-remote-row"><span class="fntv-remote-key">子菜单内</span><span class="fntv-remote-desc">上下选条目，OK 确认，返回 / 菜单关闭子菜单</span></div>
         <div class="fntv-remote-foot">音量键由系统处理 · 按任意键关闭</div>
     `;
     document.body.appendChild(help);
