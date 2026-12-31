@@ -1053,14 +1053,60 @@ function seasonRangeFor(candidates: RemoteTarget[], target: RemoteTarget): Remot
     return ranges[0];
 }
 
+const SEASON_SELECTOR_LABEL_RE = /^(?:第\s*\d+\s*季|特别篇|番外篇?|剧场版|OVA|SP|Season\s*\d+)$/i;
+
+function isDetailMoreButton(target: RemoteTarget): boolean {
+    if (target.sidebar || target.overlay) return false;
+    if (target.surface.matches(CARD_SELECTOR) || target.surface.matches(CAST_CARD_SELECTOR)) return false;
+    return /^(?:更多|展开|收起)$/.test(collapseText(target.label));
+}
+
+function findSeasonMoreButton(candidates: RemoteTarget[]): RemoteTarget | null {
+    const primary = findPrimaryPlayTarget(candidates);
+    const primaryTop = primary ? primary.surface.getBoundingClientRect().top : 0;
+    return candidates.find(candidate => isDetailMoreButton(candidate)
+        && candidate.surface.getBoundingClientRect().top >= primaryTop) || null;
+}
+
+function isSeasonSelectorButton(target: RemoteTarget, layoutToggle?: RemoteTarget | null): boolean {
+    if (target.sidebar || target.overlay) return false;
+    if (
+        isPrimaryPlayTarget(target)
+        || isSeasonEpisodeItem(target)
+        || isSeasonEpisodeRange(target)
+        || isSeasonLayoutToggle(target)
+        || isDetailMoreButton(target)
+    ) {
+        return false;
+    }
+    if (!target.el.matches('button, [role="button"]')) return false;
+    const rect = target.surface.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return false;
+    if (layoutToggle && rowsOverlapVertically(rect, layoutToggle.surface.getBoundingClientRect())) {
+        return true;
+    }
+    return SEASON_SELECTOR_LABEL_RE.test(collapseText(target.label));
+}
+
 function seasonFirstEpisode(candidates: RemoteTarget[]): RemoteTarget | null {
-    return candidates
+    const items = candidates
         .filter(isSeasonEpisodeItem)
         .map(item => ({ item, rect: item.surface.getBoundingClientRect() }))
-        .filter(({ rect }) => rect.width >= 2 && rect.height >= 2)
-        .sort((a, b) => Math.abs(a.rect.top - b.rect.top) > 1
-            ? a.rect.top - b.rect.top
-            : a.rect.left - b.rect.left)[0]?.item || null;
+        .filter(({ rect }) => rect.width >= 2 && rect.height >= 2);
+    if (items.length === 0) return null;
+    const fullyVisible = items.filter(({ item, rect }) => {
+        const scroller = getHorizontalScroller(item.surface);
+        if (!scroller) return true;
+        const sRect = scroller.getBoundingClientRect();
+        return rect.left >= sRect.left - 24 && rect.right <= sRect.right + 24;
+    });
+    const visible = fullyVisible.length > 0
+        ? fullyVisible
+        : items.filter(({ item, rect }) => isHorizontallyVisibleInScroller(rect, getHorizontalScroller(item.surface)));
+    const pool = visible.length > 0 ? visible : items;
+    return pool.sort((a, b) => Math.abs(a.rect.top - b.rect.top) > 8
+        ? a.rect.top - b.rect.top
+        : a.rect.left - b.rect.left)[0]?.item || null;
 }
 
 function isSeasonLayoutToggle(target: RemoteTarget): boolean {
@@ -1265,6 +1311,10 @@ function pickInDetailDirection(currentTarget: RemoteTarget, candidates: RemoteTa
                 c.surface.getBoundingClientRect().bottom > best.surface.getBoundingClientRect().bottom ? c : best);
             const anchorRect = anchor.surface.getBoundingClientRect();
             const prevRow = above.filter(c => rowsOverlapVertically(anchorRect, c.surface.getBoundingClientRect()));
+            if (isDetailMoreButton(currentTarget)) {
+                const primary = findPrimaryPlayTarget(prevRow);
+                if (primary) return primary;
+            }
             return pickNearestHorizontal(originX, prevRow);
         }
         const headers = candidates.filter(c => !c.overlay && isHeader(c));
@@ -1277,6 +1327,11 @@ function pickInDetailDirection(currentTarget: RemoteTarget, candidates: RemoteTa
             c.surface.getBoundingClientRect().top < best.surface.getBoundingClientRect().top ? c : best);
         const anchorRect = anchor.surface.getBoundingClientRect();
         const nextRow = below.filter(c => rowsOverlapVertically(anchorRect, c.surface.getBoundingClientRect()));
+        // 「更多 / 收起」靠右对齐，往下进入演职人员或季列表时应从左侧第一项开始，不要被最右侧 X 坐标拖到队尾。
+        if (isDetailMoreButton(currentTarget)) {
+            return [...nextRow].sort((a, b) =>
+                a.surface.getBoundingClientRect().left - b.surface.getBoundingClientRect().left)[0] || null;
+        }
         return pickNearestHorizontal(originX, nextRow);
     }
     return null;
@@ -1289,43 +1344,127 @@ function pickInDirection(currentTarget: RemoteTarget, candidates: RemoteTarget[]
     let best: RemoteTarget | null = null;
     let bestScore = Number.POSITIVE_INFINITY;
 
-    if (isSeasonPage()) {
-        // 剧集详情页的分区顺序是：主播放按钮 → 选集范围（1-30 / 31-40）→ 剧集网格。
-        // 纯几何算法会让「第1集」往下直接落到正下方的第6集，也会让选集里的数字往上
-        // 一路走到主按钮或布局切换，永远回不到选集范围行。这里固定这几个跨区入口。
-        if (direction === 'down' && isPrimaryPlayTarget(currentTarget)) {
-            const range = seasonRangeFor(candidates, currentTarget);
-            if (range) return range;
+    if (isSeasonPage() && !candidates[0]?.overlay) {
+        // 剧集季页的纵向分区顺序固定为：主播放操作行 → 简介「更多」（如有）→ 选季下拉 / 选集分段（如有）→ 选集列表。
+        // 右侧的「切换为序号视图 / 切换为卡片视图」仅通过同行的 →（或无选季/分段时从「更多」/操作行最右按 →）进入，
+        // 避免从「第 1 集」→「更多」按 ↓ 时被最右侧的视图切换按钮截胡。
+        const primaryPlay = findPrimaryPlayTarget(candidates);
+        const moreBtn = findSeasonMoreButton(candidates);
+        const layoutToggle = candidates.find(isSeasonLayoutToggle) || null;
+        const seasonSelector = candidates.find(candidate => isSeasonSelectorButton(candidate, layoutToggle)) || null;
+        const ranges = candidates
+            .filter(isSeasonEpisodeRange)
+            .sort((a, b) => a.surface.getBoundingClientRect().left - b.surface.getBoundingClientRect().left);
+        const activeRange = seasonRangeFor(candidates, currentTarget);
+        const toolbarEntry = seasonSelector || activeRange;
+
+        const isActionRow = isPrimaryPlayTarget(currentTarget) || (
+            !!primaryPlay
+            && !currentTarget.sidebar
+            && !currentTarget.overlay
+            && !isDetailMoreButton(currentTarget)
+            && !isSeasonSelectorButton(currentTarget, layoutToggle)
+            && !isSeasonEpisodeRange(currentTarget)
+            && !isSeasonLayoutToggle(currentTarget)
+            && !isSeasonEpisodeItem(currentTarget)
+            && rowsOverlapVertically(origin, primaryPlay.surface.getBoundingClientRect())
+        );
+
+        if (isActionRow) {
+            if (direction === 'down') {
+                if (moreBtn) return moreBtn;
+                if (toolbarEntry) return toolbarEntry;
+                const firstEpisode = seasonFirstEpisode(candidates);
+                if (firstEpisode) return firstEpisode;
+            }
+            if (direction === 'right' && !moreBtn && !toolbarEntry && layoutToggle) {
+                const hasSameRowRight = candidates.some(candidate => candidate.el !== currentTarget.el
+                    && !candidate.sidebar && !candidate.overlay
+                    && !getHorizontalScroller(candidate.surface)
+                    && rowsOverlapVertically(origin, candidate.surface.getBoundingClientRect())
+                    && candidate.surface.getBoundingClientRect().left + candidate.surface.getBoundingClientRect().width / 2 > originX + 1);
+                if (!hasSameRowRight) return layoutToggle;
+            }
         }
-        if (direction === 'down' && isSeasonEpisodeRange(currentTarget)) {
-            const firstEpisode = seasonFirstEpisode(candidates);
-            if (firstEpisode) return firstEpisode;
+
+        if (isDetailMoreButton(currentTarget)) {
+            if (direction === 'down') {
+                if (toolbarEntry) return toolbarEntry;
+                const firstEpisode = seasonFirstEpisode(candidates);
+                if (firstEpisode) return firstEpisode;
+            }
+            if (direction === 'up' && primaryPlay) return primaryPlay;
+            if (direction === 'right' && layoutToggle) return layoutToggle;
         }
-        if (direction === 'right' && isSeasonEpisodeRange(currentTarget)) {
-            const ranges = candidates
-                .filter(isSeasonEpisodeRange)
-                .sort((a, b) => a.surface.getBoundingClientRect().left - b.surface.getBoundingClientRect().left);
-            const index = ranges.findIndex(range => range.el === currentTarget.el);
-            if (index >= 0 && index < ranges.length - 1) return ranges[index + 1];
-            const layout = candidates.find(candidate => !candidate.sidebar && !candidate.overlay
-                && !!candidate.el.closest('div[title^="切换为"]'));
-            if (layout) return layout;
-        }
-        if (isSeasonLayoutToggle(currentTarget)) {
-            const range = seasonRangeFor(candidates, currentTarget);
-            if ((direction === 'up' || direction === 'left') && range) return range;
+
+        if (isSeasonSelectorButton(currentTarget, layoutToggle)) {
             if (direction === 'down') {
                 const firstEpisode = seasonFirstEpisode(candidates);
                 if (firstEpisode) return firstEpisode;
             }
+            if (direction === 'up') {
+                if (moreBtn) return moreBtn;
+                if (primaryPlay) return primaryPlay;
+            }
+            if (direction === 'right') {
+                if (ranges.length > 0) return ranges[0];
+                if (layoutToggle) return layoutToggle;
+            }
         }
+
+        if (isSeasonEpisodeRange(currentTarget)) {
+            const index = ranges.findIndex(range => range.el === currentTarget.el);
+            if (direction === 'down') {
+                const firstEpisode = seasonFirstEpisode(candidates);
+                if (firstEpisode) return firstEpisode;
+            }
+            if (direction === 'up') {
+                if (moreBtn) return moreBtn;
+                if (primaryPlay) return primaryPlay;
+            }
+            if (direction === 'right') {
+                if (index >= 0 && index < ranges.length - 1) return ranges[index + 1];
+                if (layoutToggle) return layoutToggle;
+            }
+            if (direction === 'left') {
+                if (index > 0) return ranges[index - 1];
+                if (seasonSelector) return seasonSelector;
+            }
+        }
+
+        if (isSeasonLayoutToggle(currentTarget)) {
+            if (direction === 'down') {
+                const firstEpisode = seasonFirstEpisode(candidates);
+                if (firstEpisode) return firstEpisode;
+            }
+            if (direction === 'left') {
+                if (ranges.length > 0) return ranges[ranges.length - 1];
+                if (seasonSelector) return seasonSelector;
+                if (moreBtn) return moreBtn;
+                if (primaryPlay) return primaryPlay;
+            }
+            if (direction === 'up') {
+                if (moreBtn) return moreBtn;
+                if (primaryPlay) return primaryPlay;
+            }
+        }
+
         if (direction === 'up' && isSeasonEpisodeItem(currentTarget)) {
             const hasEpisodeAbove = candidates.some(candidate => candidate !== currentTarget
                 && isSeasonEpisodeItem(candidate)
                 && candidate.surface.getBoundingClientRect().bottom <= origin.top + 1);
             if (!hasEpisodeAbove) {
-                const range = seasonRangeFor(candidates, currentTarget);
-                if (range) return range;
+                if (activeRange && seasonSelector) {
+                    const selectorRect = seasonSelector.surface.getBoundingClientRect();
+                    const rangeRect = activeRange.surface.getBoundingClientRect();
+                    const selectorDist = Math.abs((selectorRect.left + selectorRect.width / 2) - originX);
+                    const rangeDist = Math.abs((rangeRect.left + rangeRect.width / 2) - originX);
+                    return selectorDist <= rangeDist ? seasonSelector : activeRange;
+                }
+                if (activeRange) return activeRange;
+                if (seasonSelector) return seasonSelector;
+                if (moreBtn) return moreBtn;
+                if (primaryPlay) return primaryPlay;
             }
         }
     }

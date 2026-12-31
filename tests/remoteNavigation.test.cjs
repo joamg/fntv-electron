@@ -236,3 +236,17 @@ test('windows remote support excludes custom titlebar buttons, suppresses native
     );
     assert.match(mediaCode, /if \(process\.platform === 'win32'\)\s*mainWindow\.moveTop\(\);/);
 });
+
+test('season and detail downward navigation routes from More to season selector / range / visible episodes instead of right-edge view toggle', () => {
+    const code = fs.readFileSync(
+        path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
+        'utf8',
+    );
+    assert.match(code, /function isDetailMoreButton\(/);
+    assert.match(code, /function findSeasonMoreButton\(/);
+    assert.match(code, /function isSeasonSelectorButton\(/);
+    assert.match(code, /const toolbarEntry\s*=\s*seasonSelector\s*\|\|\s*activeRange/);
+    assert.match(code, /if\s*\(isDetailMoreButton\(currentTarget\)\)\s*\{[\s\S]{0,220}if\s*\(toolbarEntry\)\s*return toolbarEntry;[\s\S]{0,120}seasonFirstEpisode\(candidates\)/);
+    assert.match(code, /if\s*\(isDetailMoreButton\(currentTarget\)\)\s*\{[\s\S]{0,200}nextRow[\s\S]{0,120}getBoundingClientRect\(\)\.left/);
+    assert.match(code, /const fullyVisible\s*=\s*items\.filter\(/);
+});
