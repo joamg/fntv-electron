@@ -199,6 +199,9 @@ test('returning from an episode page to season page restores exact scroll positi
     assert.match(code, /lastSeasonStateByPath/);
     assert.match(code, /function saveSeasonEpisodeState\(/);
     assert.match(code, /function lockSeasonReturnScroller\(/);
+    assert.match(code, /function setSeasonReturnRestoring\(/);
+    assert.match(code, /function scheduleSeasonReturnRaf\(/);
+    assert.match(code, /RESTORING_ATTR/);
     assert.match(code, /function onDocumentScroll\(/);
     assert.match(code, /function restoreSeasonReturnFromGuard\(/);
     assert.match(code, /scroller\.scrollLeft\s*=\s*targetLeft/);
