@@ -189,7 +189,7 @@ test('filter panels, toolbar pills, inputs, static audio labels, carousel arrows
     assert.match(code, /if\s*\(candidates\[0\]\.overlay\)\s*\{[\s\S]{0,260}ra\.top\s*-\s*rb\.top/);
 });
 
-test('returning from an episode page to season page scrolls remembered episode card into view', () => {
+test('returning from an episode page to season page restores exact scroll position without visible bounce', () => {
     const code = fs.readFileSync(
         path.join(root, 'dest', 'preload', 'plugins', 'remoteNavigation.js'),
         'utf8',
@@ -197,11 +197,14 @@ test('returning from an episode page to season page scrolls remembered episode c
     assert.match(code, /skipNextFocusScroll\s*=\s*isDetailPage\(\)\s*&&\s*!preferRememberedOnSeasonReturn/);
     assert.match(code, /const episodesMounted\s*=\s*candidates\.some\(isSeasonEpisodeItem\)/);
     assert.match(code, /lastSeasonStateByPath/);
+    assert.match(code, /function saveSeasonEpisodeState\(/);
+    assert.match(code, /function lockSeasonReturnScroller\(/);
+    assert.match(code, /function onDocumentScroll\(/);
     assert.match(code, /function restoreSeasonReturnFromGuard\(/);
-    assert.match(code, /if\s*\(guard\.scrollLeft\s*!==\s*null\)/);
-    assert.match(code, /scroller\.scrollTo\(\{\s*left:\s*targetLeft,\s*behavior:\s*['"]auto['"]\s*\}\)/);
-    assert.match(code, /scroller\.scrollTo\(\{\s*left:\s*nudge,\s*behavior:\s*['"]auto['"]\s*\}\)/);
-    assert.match(code, /match\.surface\.scrollIntoView\(/);
+    assert.match(code, /scroller\.scrollLeft\s*=\s*targetLeft/);
+    assert.match(code, /scroller\.dispatchEvent\(new Event\('scroll'\)\)/);
+    assert.match(code, /behavior:\s*['"]instant['"]/);
+    assert.match(code, /addEventListener\('wheel'/);
 });
 
 test('windows remote support excludes custom titlebar buttons, suppresses native context menu, and binds MPV BACK/SEARCH', () => {

@@ -856,17 +856,7 @@ function setCurrent(target: RemoteTarget): void {
     }
     if (!target.overlay && !waitingForContent && isSeasonPage()) {
         if (isSeasonEpisodeItem(target)) {
-            const scroller = getHorizontalScroller(target.surface);
-            const activeRange = Array.from(document.querySelectorAll<HTMLElement>('span, div'))
-                .find(el => el.children.length === 0
-                    && /^\d+\s*[-–—~]\s*\d+$/.test(collapseText(el.textContent))
-                    && isRendered(el)
-                    && Number.parseFloat(window.getComputedStyle(el).fontWeight) >= 600);
-            lastSeasonStateByPath.set(pageKey(), {
-                key: target.key,
-                scrollLeft: scroller ? scroller.scrollLeft : null,
-                rangeLabel: activeRange ? collapseText(activeRange.textContent) : '',
-            });
+            saveSeasonEpisodeState(target);
         } else {
             lastSeasonStateByPath.delete(pageKey());
         }
@@ -874,6 +864,53 @@ function setCurrent(target: RemoteTarget): void {
     skipNextFocusScroll = false;
     updateTabFocusRing();
     scheduleTabFocusRingUpdate();
+}
+
+function getActiveSeasonRangeLabel(): string {
+    const activeRange = Array.from(document.querySelectorAll<HTMLElement>('span, div'))
+        .find(el => el.children.length === 0
+            && /^\d+\s*[-–—~]\s*\d+$/.test(collapseText(el.textContent))
+            && isRendered(el)
+            && Number.parseFloat(window.getComputedStyle(el).fontWeight) >= 600);
+    return activeRange ? collapseText(activeRange.textContent) : '';
+}
+
+function saveSeasonEpisodeState(target: RemoteTarget): void {
+    const scroller = getHorizontalScroller(target.surface);
+    lastSeasonStateByPath.set(pageKey(), {
+        key: target.key,
+        scrollLeft: scroller ? scroller.scrollLeft : null,
+        rangeLabel: getActiveSeasonRangeLabel(),
+    });
+}
+
+function findEpisodeScroller(): HTMLElement | null {
+    for (const scroller of Array.from(document.querySelectorAll<HTMLElement>('.ms-container'))) {
+        if (!scroller.querySelector('a[href^="/v/tv/episode/"]')) continue;
+        const style = window.getComputedStyle(scroller);
+        if ((style.overflowX === 'auto' || style.overflowX === 'scroll') && scroller.scrollWidth > scroller.clientWidth + 4) {
+            return scroller;
+        }
+    }
+    return null;
+}
+
+function isSeasonGuardRangeReady(guard: SeasonReturnGuard): boolean {
+    if (!guard.rangeLabel) return true;
+    const active = getActiveSeasonRangeLabel();
+    return active === '' || active === guard.rangeLabel;
+}
+
+function lockSeasonReturnScroller(guard: SeasonReturnGuard, scroller: HTMLElement, emitScrollEvent = false): boolean {
+    if (guard.scrollLeft === null) return false;
+    const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+    const targetLeft = Math.max(0, Math.min(guard.scrollLeft, maxLeft));
+    if (Math.abs(scroller.scrollLeft - targetLeft) <= 1) return false;
+    scroller.scrollLeft = targetLeft;
+    if (emitScrollEvent) {
+        scroller.dispatchEvent(new Event('scroll'));
+    }
+    return true;
 }
 
 function isActiveSeasonReturnGuard(): boolean {
@@ -918,47 +955,46 @@ function restoreSeasonReturnFromGuard(candidates: RemoteTarget[]): RemoteTarget 
         }
     }
 
+    // 优先在聚焦之前立即把横向轮播定位回离开时的精确 scrollLeft，
+    // 避免先在 scrollLeft=0 触发 scrollIntoView 再被页面异步复位拉回产生来回滚动。
+    const scroller = findEpisodeScroller();
+    if (scroller && guard.scrollLeft !== null) {
+        lockSeasonReturnScroller(guard, scroller, true);
+    }
+
     const match = candidates.find(item => item.key === guard.key);
     if (match) {
         clearPendingContentFocus();
         const needsFocusUpdate = !current || current.el !== match.el || !match.surface.hasAttribute(FOCUS_ATTR);
         if (needsFocusUpdate) {
+            skipNextFocusScroll = true;
             setCurrent(match);
         }
         if (isSurfaceOutOfView(match.surface)) {
-            const scroller = getHorizontalScroller(match.surface);
             match.surface.scrollIntoView({
                 block: 'nearest',
-                inline: scroller ? 'center' : 'nearest',
-                behavior: 'auto',
+                inline: 'nearest',
+                behavior: 'instant' as ScrollBehavior,
             });
+            const matchScroller = getHorizontalScroller(match.surface);
+            if (matchScroller) guard.scrollLeft = matchScroller.scrollLeft;
         }
         updateTabFocusRing();
         scheduleTabFocusRingUpdate();
         return match;
     }
 
-    // 选集横向轮播使用虚拟列表：若目标集数（无论是第 1/2 集 scrollLeft=0 还是最后一集）
-    // 不在当前视窗内，尚未挂载进 DOM。主动将轮播滚回记录的 scrollLeft 唤醒虚拟列表渲染目标集数。
-    if (guard.scrollLeft !== null) {
-        const anyEpisode = candidates.find(isSeasonEpisodeItem);
-        const scroller = anyEpisode ? getHorizontalScroller(anyEpisode.surface) : null;
-        if (scroller) {
-            const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
-            const targetLeft = Math.max(0, Math.min(guard.scrollLeft, maxLeft));
-            if (Math.abs(scroller.scrollLeft - targetLeft) > 4) {
-                scroller.scrollTo({ left: targetLeft, behavior: 'auto' });
-            } else {
-                // scrollLeft 已在目标位但 React 虚拟列表尚未同步重算（如打断页面自身的滚动动画），
-                // 轻推 2px 再回位，触发原生 scroll 事件唤醒虚拟列表渲染目标卡片。
-                const nudge = targetLeft > 2 ? targetLeft - 2 : Math.min(maxLeft, targetLeft + 2);
-                if (nudge !== targetLeft) {
-                    scroller.scrollTo({ left: nudge, behavior: 'auto' });
-                    window.requestAnimationFrame(() => {
-                        if (scroller.isConnected) scroller.scrollTo({ left: targetLeft, behavior: 'auto' });
-                    });
-                }
-            }
+    // 选集横向轮播使用虚拟列表：若目标集数尚未挂载进 DOM，直接将 scrollLeft 锁到记录位并派发 scroll
+    // 同步唤醒虚拟列表；若位置已对齐仍未挂载，则同步轻推 2px 再回位（同一帧内完成，不产生可见晃动）。
+    if (guard.scrollLeft !== null && scroller) {
+        const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+        const targetLeft = Math.max(0, Math.min(guard.scrollLeft, maxLeft));
+        const nudge = targetLeft > 2 ? targetLeft - 2 : Math.min(maxLeft, targetLeft + 2);
+        if (nudge !== targetLeft) {
+            scroller.scrollLeft = nudge;
+            scroller.dispatchEvent(new Event('scroll'));
+            scroller.scrollLeft = targetLeft;
+            scroller.dispatchEvent(new Event('scroll'));
         }
     }
     return 'waiting';
@@ -1819,6 +1855,10 @@ function clickPopoverItem(el: HTMLElement): void {
 }
 
 function activateTarget(target: RemoteTarget): void {
+    if (!target.overlay && isSeasonPage() && isSeasonEpisodeItem(target)) {
+        // 点击选集进入单集前刷新一次精确 scrollLeft，确保返回时原地恢复零滚动。
+        saveSeasonEpisodeState(target);
+    }
     seasonReturnGuard = null;
     remoteActionAt = Date.now();
     activatedSidebarPath = target.sidebar ? pathFromHref(target.el.getAttribute('href')) : '';
@@ -2077,9 +2117,43 @@ function handleRouteChangeIfNeeded(): boolean {
     return true;
 }
 
+function onDocumentScroll(event: Event): void {
+    // 返回季页恢复选集期间，飞牛网页自身的 React effect 会异步调用 scrollTo(0, 0) 或滚向最近观看集数。
+    // 在 scroll 事件里、浏览器绘制下一帧前立即把 scrollLeft 锁回离开时的位置，避免画面来回跳动。
+    if (
+        engaged
+        && isActiveSeasonReturnGuard()
+        && seasonReturnGuard
+        && seasonReturnGuard.scrollLeft !== null
+        && isSeasonGuardRangeReady(seasonReturnGuard)
+        && event.target instanceof HTMLElement
+        && event.target.matches('.ms-container')
+        && event.target.querySelector('a[href^="/v/tv/episode/"]')
+    ) {
+        if (lockSeasonReturnScroller(seasonReturnGuard, event.target, false)) {
+            updateTabFocusRing();
+        }
+    }
+    scheduleTabFocusRingUpdate();
+}
+
 function onDomMutation(): void {
     syncSubtitleTriggerLabel();
     if (handleRouteChangeIfNeeded()) return;
+
+    if (engaged && isActiveSeasonReturnGuard() && seasonReturnGuard) {
+        const scroller = findEpisodeScroller();
+        if (scroller && seasonReturnGuard.scrollLeft !== null && isSeasonGuardRangeReady(seasonReturnGuard)) {
+            lockSeasonReturnScroller(seasonReturnGuard, scroller, true);
+        }
+        const needsImmediateRestore = !current
+            || !current.surface.isConnected
+            || !current.surface.hasAttribute(FOCUS_ATTR)
+            || !isSeasonGuardRangeReady(seasonReturnGuard);
+        if (needsImmediateRestore) {
+            restoreSeasonReturnFromGuard(collectCandidates());
+        }
+    }
 
     const overlayOpen = getOverlayRoots().length > 0;
     if (overlayOpen !== overlayWasOpen) {
@@ -2146,7 +2220,8 @@ function initRemoteNavigation(): void {
         }
     }, true);
     window.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('scroll', scheduleTabFocusRingUpdate, true);
+    window.addEventListener('wheel', () => { seasonReturnGuard = null; }, { capture: true, passive: true });
+    document.addEventListener('scroll', onDocumentScroll, true);
     window.addEventListener('resize', scheduleTabFocusRingUpdate);
     new MutationObserver(onDomMutation).observe(document.body, {
         childList: true,
